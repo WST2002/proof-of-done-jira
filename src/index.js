@@ -318,11 +318,8 @@ const jira = (path, init) => jiraAs("asApp", path, init);
 
 async function projectPlans(projectKey) {
   const project = await jira(route`/rest/api/3/project/${projectKey}`);
-  if (project.style === "next-gen") return { project: project.name, teamManaged: true, plans: [] };
-  const schemes = await jira(route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
-  const scheme = schemes.values?.[0]?.workflowScheme;
-  const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
-  const read = await jira(route`/rest/api/3/workflows?expand=values.transitions`, { method: "POST", body: JSON.stringify({ workflowNames: names }) });
+  const teamManaged = project.style === "next-gen";
+  const read = await jira(route`/rest/api/3/workflows?expand=values.transitions`, { method: "POST", body: JSON.stringify(await workflowQuery(project, teamManaged)) });
   const plans = [];
   for (const workflow of read.workflows ?? []) {
     const caps = await jira(route`/rest/api/3/workflows/capabilities?workflowId=${workflow.id}`);
@@ -331,7 +328,15 @@ async function projectPlans(projectKey) {
     const condition = mine("Condition", "proof-of-done-condition");
     if (validator && condition) plans.push(planSetup({ workflow, statuses: read.statuses, validator, condition }));
   }
-  return { project: project.name, teamManaged: false, plans };
+  return { project: project.name, teamManaged, plans };
+}
+
+// A team-managed project owns its workflow, so it is found by the project's work types instead of the workflow scheme.
+async function workflowQuery(project, teamManaged) {
+  if (teamManaged) return { projectAndIssueTypes: (project.issueTypes ?? []).map((t) => ({ projectId: project.id, issueTypeId: t.id })) };
+  const schemes = await jira(route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
+  const scheme = schemes.values?.[0]?.workflowScheme;
+  return { workflowNames: [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))] };
 }
 
 resolver.define("projects", admin(async () => {

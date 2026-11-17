@@ -44,12 +44,12 @@ function Setup() {
       </Inline>
       {busy && !result ? <Spinner label="Reading the workflow" /> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
-      {preview?.ok && preview.teamManaged ? (
+      {preview?.ok && preview.teamManaged && !preview.plans.length ? (
         <SectionMessage appearance="information" title="Team-managed project">
           <Text>Open the project's settings, then Workflow, select the transition into Done and add the Proof of Done rule there.</Text>
         </SectionMessage>
       ) : null}
-      {preview?.ok && !preview.teamManaged && changes.length ? (
+      {preview?.ok && changes.length ? (
         <SectionMessage appearance="information" title="Nothing changes until you press Apply">
           <Stack space="space.050">
             {changes.map((c, i) => (
@@ -65,7 +65,7 @@ function Setup() {
           </Stack>
         </SectionMessage>
       ) : null}
-      {preview?.ok && !preview.teamManaged && !changes.length && preview.plans.length ? <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`} /> : null}
+      {preview?.ok && !changes.length && preview.plans.length ? <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`} /> : null}
       {result && !result.ok ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{result.message}</Text></SectionMessage> : null}
     </Stack>
   );

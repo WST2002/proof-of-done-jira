@@ -4,6 +4,7 @@ modules:
       name: Proof of Done (hide Done while the last check failed)
       description: Hides the transition while the work item's last Proof of Done check failed. Re-check from the Proof of Done panel to bring it back.
       expression: "issue.properties['proof-of-done'] == null || issue.properties['proof-of-done'].passed == true"
+      projectTypes: ['company-managed', 'team-managed']
   trigger:
     - key: proof-of-done-receipt
       function: receipt
@@ -48,6 +49,7 @@ modules:
         merged, their checks really ran and passed, and their tests were not
         weakened.
       function: validate
+      projectTypes: ['company-managed', 'team-managed']
   rovo:agent:
     - key: proof-of-done-agent
       name: Proof of Done
