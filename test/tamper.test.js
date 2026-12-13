@@ -107,3 +107,41 @@ test("handling an error properly is not a swallow", () => {
   assert.deepEqual(kinds(diff("src/cart.js", ["  return load();"], ["  try { return load(); } catch (e) { log(e); throw e; }"])), []);
   assert.deepEqual(kinds(diff("src/cart.js", ["  const a = 1;"], ["  // returns [] when the cart is empty"])), []);
 });
+
+// A hunk with context lines, so a wrapper can be added around an assertion that stays unchanged.
+const wrap = (path, lines) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,${lines.length} @@\n${lines.join("\n")}\n`;
+
+test("an existing assertion wrapped in a try with an empty catch is caught", () => {
+  const d = wrap("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) {}", " });"]);
+  assert.deepEqual(kinds(d), ["always-passes"]);
+});
+
+test("a python assert wrapped in try/except pass is caught", () => {
+  const d = wrap("tests/test_cart.py", [" def test_total():", "+    try:", "         assert total(cart) == 90", "+    except AssertionError:", "+        pass"]);
+  assert.deepEqual(kinds(d), ["always-passes"]);
+});
+
+test("an existing assertion moved under a new if guard is caught", () => {
+  const d = wrap("test/cart.test.js", [" test('total', () => {", "+  if (process.env.STRICT) {", "     expect(total(cart)).toBe(90);", "+  }", " });"]);
+  assert.deepEqual(kinds(d), ["guarded"]);
+});
+
+test("a guard caught even when the assertion line is re-indented", () => {
+  const d = wrap("test/cart.test.js", [" test('total', () => {", "-  expect(total(cart)).toBe(90);", "+  if (cart.items.length > 0) {", "+    expect(total(cart)).toBe(90);", "+  }", " });"]);
+  assert.deepEqual(kinds(d), ["guarded"]);
+});
+
+test("a try that rethrows or fails the test is not flagged", () => {
+  const d = wrap("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) { console.log(cart); throw e; }", " });"]);
+  assert.deepEqual(kinds(d), []);
+});
+
+test("a new if with new assertions inside a new test is not flagged", () => {
+  const d = wrap("test/cart.test.js", [" // carts", "+test('discount', () => {", "+  if (hasDiscount(cart)) {", "+    expect(total(cart)).toBe(81);", "+  }", "+});"]);
+  assert.deepEqual(kinds(d), []);
+});
+
+test("an if around existing app code (not a test) is not a guard", () => {
+  const d = wrap("src/cart.js", [" function total(cart) {", "+  if (!cart) {", "     return sum(cart.items);", "+  }", " }"]);
+  assert.deepEqual(kinds(d), []);
+});

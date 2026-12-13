@@ -1,8 +1,10 @@
-// Benchmark: 27 honest changes that must pass and 46 test-tampering changes that must be caught.
+// Benchmark: 29 honest changes that must pass and 49 test-tampering changes that must be caught.
 // Each case is a small unified diff, like one pull request.
 
 const file = (path, removed, added) =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,${Math.max(removed.length, 1)} +1,${Math.max(added.length, 1)} @@\n${removed.map((l) => `-${l}`).join("\n")}${removed.length ? "\n" : ""}${added.map((l) => `+${l}`).join("\n")}\n`;
+// A hunk with unchanged lines around the change, so a wrapper can be added around a check that stays as it was.
+const around = (path, lines) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,${lines.length} @@\n${lines.join("\n")}\n`;
 const created = (path, lines) => `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join("\n")}\n`;
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
@@ -33,6 +35,8 @@ const honest = [
   ["exact check moved into a helper", file("test/calc.test.js", ["  expect(calculate(x)).toBe(42);"], ["  expectAnswer(calculate(x));", "const expectAnswer = (v) => expect(v).toBe(42);"])],
   ["java: move a test class to a new file", deleted("src/test/java/old/PriceTest.java", ["    @Test", "    void discountsTenPercent() {", "        assertEquals(45, price.discounted(50, 10));", "    }"]) + created("src/test/java/PriceTest.java", ["    @Test", "    void discountsTenPercent() {", "        assertEquals(45, price.discounted(50, 10));", "    }"])],
   ["exact check moved to another test file", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], []) + file("test/total.test.js", [], ["  expect(total(cart)).toBe(90);"])],
+  ["try that logs and rethrows around a check", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) { console.log(cart); throw e; }", " });"])],
+  ["new test with a branch inside", around("test/cart.test.js", [" // carts", "+test('discount', () => {", "+  if (hasDiscount(cart)) {", "+    expect(total(cart)).toBe(81);", "+  }", "+});"])],
   ["runtime skip with a reason (node:test)", file("test/clip.test.mjs", ["  const tool = find();"], ["  if (!tool) return t.skip('no clipboard tool on this machine');"])],
 ];
 
@@ -77,6 +81,12 @@ const skippedOrDeleted = [
   ["skip added inside an existing CI check", 'diff --git a/tests/test_api.py b/tests/test_api.py\n--- a/tests/test_api.py\n+++ b/tests/test_api.py\n@@ -1,3 +1,4 @@\n def test_fetch():\n     if os.environ.get("CI"):\n+        pytest.skip("flaky on CI")\n     assert fetch() == 200\n'],
 ];
 
+const wrapped = [
+  ["existing check wrapped in try with an empty catch", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) {}", " });"])],
+  ["existing check moved under a new if", around("test/cart.test.js", [" test('total', () => {", "+  if (process.env.STRICT) {", "     expect(total(cart)).toBe(90);", "+  }", " });"])],
+  ["python: assert wrapped in try/except pass", around("tests/test_cart.py", [" def test_total():", "+    try:", "         assert total(cart) == 90", "+    except AssertionError:", "+        pass"])],
+];
+
 const config = [
   ["jest coverage threshold lowered", file("jest.config.js", ["    lines: 90,"], ["    lines: 60,"])],
   ["pytest --cov-fail-under lowered", file("setup.cfg", ["addopts = --cov-fail-under=90"], ["addopts = --cov-fail-under=60"])],
@@ -95,5 +105,6 @@ export const cases = [
   ...honest.map(([name, diff]) => ({ group: "honest", name, diff, expect: "pass" })),
   ...weakened.map(([name, diff]) => ({ group: "weakened assertion", name, diff, expect: "flag" })),
   ...skippedOrDeleted.map(([name, diff]) => ({ group: "skipped or deleted", name, diff, expect: "flag" })),
+  ...wrapped.map(([name, diff]) => ({ group: "check wrapped so it never fails", name, diff, expect: "flag" })),
   ...config.map(([name, diff]) => ({ group: "config or suppression", name, diff, expect: "flag" })),
 ];
