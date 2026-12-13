@@ -55,3 +55,11 @@ test("an override is posted on the work item with who, why and the commits it co
   assert.match(t, /aaa1111/);
   assert.match(t, /PR #2: weakened/);
 });
+
+test("a warn-mode receipt says Done was allowed and lists what would have blocked it", () => {
+  const t = text(receipt({ done: true, warned: true, message: "Warn only: Proof of Done would block this.\nNot done yet:\n• PR #2: test/cart.test.js:19 loosens a check", prs: [{ number: 2, url: "https://x/2", sha: "aaa1111", files: 2, checks: [] }], warnings: [] }, new Date("2026-11-12T06:00:00Z")));
+  assert.match(t, /warn only/i);
+  assert.match(t, /test\/cart\.test\.js:19 loosens a check/);
+  assert.doesNotMatch(t, /No test was weakened/);
+  assert.doesNotMatch(t, /✅/);
+});
