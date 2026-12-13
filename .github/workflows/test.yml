@@ -3,8 +3,13 @@ on:
   pull_request:
   push:
     branches: [main]
+# The GitHub tests read this repository's own pull requests, commits and checks.
 permissions:
   contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  actions: read
 jobs:
   test:
     runs-on: ubuntu-latest
