@@ -38,8 +38,9 @@ test("an expired or wrong token does not break the check: it falls back to no to
   // Without a token GitHub allows 60 requests an hour per IP, and shared CI runners often use them up.
   const left = await (await fetch("https://api.github.com/rate_limit")).json();
   if (left.resources.core.remaining < 10) return t.skip("no unauthenticated GitHub requests left on this machine");
-  const prs = await linkedPullRequests({ fetch, token: "github_pat_expired_or_revoked_example", repo: "WST2002/proof-of-done-jira", key: "POD-1" });
-  assert.deepEqual(prs.map((p) => p.number), [1]);
+  // A public repository, because without a token only public repositories can be read.
+  const prs = await linkedPullRequests({ fetch, token: "github_pat_expired_or_revoked_example", repo: "WST2002/proof-of-done-demo", key: "DEMO-2" });
+  assert.deepEqual(prs.map((p) => p.number), [2]);
 });
 
 test("reads a PR's commits with their own diffs and CI results for the timeline", async () => {
