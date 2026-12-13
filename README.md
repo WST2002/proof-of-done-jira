@@ -90,6 +90,7 @@ An error caught and ignored is shown as a heads-up, not a block, because it is s
 - **Proof of Done dashboard** in every project for team leads: ready, blocked now, tests changed to pass, overrides, with the reason for each.
 - **Audit receipt** on Done: the merged pull requests, the commit checked, the CI runs and the rules version.
 - **Override with a reason** for the rare wrong block, kept on the work item.
+- **Warn first, block later:** list a project under **Warn only** in settings and a failed check lets the work item reach Done with a warning receipt that says what would have blocked it. Take the project off the list to switch on blocking once the team trusts the catches.
 - **No-code work** (design, research, a meeting) carries the label `no-code` and skips the check.
 - **AI agents can ask too:** Rovo agent and MCP tools (`check-done`, `get-test-evidence`, `get-test-timeline`).
 - **Bitbucket merge check:** the same rules on the pull request, before merge.
@@ -99,6 +100,8 @@ The rules are the same ones used by [proof-of-done](https://github.com/WST2002/c
 ## When a block is wrong
 
 A project admin or a Jira admin can press **Wrong block? Override** on the work item and give a reason. Proof of Done checks that permission, posts the reason with the admin's name on the work item, and lets that work item through. The override covers only the commits that were checked: a new commit to any linked pull request makes the check run again.
+
+Rolling it out to a team for the first time? Put the project key under **Warn only, do not block** on the settings page. Proof of Done then lets every work item reach Done, leaves a receipt with the reasons on the ones it would have blocked, and lists them on the project dashboard under **Would be blocked: warn only**. Remove the key to switch on blocking.
 
 ## Use it on your own project
 
