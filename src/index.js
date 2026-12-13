@@ -9,6 +9,7 @@ import { planSetup } from "./lib/setup.js";
 import { verdict } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { overrideFor, checkReason } from "./lib/override.js";
+import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { afterDone } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
@@ -28,7 +29,7 @@ async function settings() {
   const token = (await kvs.getSecret(TOKEN)) || process.env.GITHUB_TOKEN;
   const skipLabel = saved.skipLabel ?? DEFAULT_SKIP_LABEL;
   const bitbucketToken = await kvs.getSecret(BB_TOKEN);
-  return { config, token, bitbucketToken, skipLabel };
+  return { config, token, bitbucketToken, skipLabel, warnProjects: saved.warnProjects ?? [] };
 }
 
 // A Jira REST call as the app or as the person using the page; throws Jira's own message on failure.
@@ -59,7 +60,12 @@ async function check(key) {
   return remember(key, { ...(await evaluate(key)), checkedAt: new Date().toISOString() });
 }
 
+// A warn-only project reaches Done even when the check fails; the result keeps every reason it would have blocked.
 async function evaluate(key) {
+  return applyWarnMode(await strictEvaluate(key), key, (await settings()).warnProjects);
+}
+
+async function strictEvaluate(key) {
   const { config, token, bitbucketToken, skipLabel } = await settings();
   const skipped = skipReason(await labelsOf(key), skipLabel);
   if (skipped) return { done: true, skipped: true, repo: "", prs: [], problems: [], message: skipped };
@@ -296,16 +302,18 @@ resolver.define("githubAccess", admin(async () =>
 ));
 
 resolver.define("getSettings", admin(async () => {
-  const { config, skipLabel } = await settings();
-  return { repos: formatRepos(config), skipLabel, hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
+  const { config, skipLabel, warnProjects } = await settings();
+  return { repos: formatRepos(config), skipLabel, warnProjects: formatWarnProjects(warnProjects), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
 }));
 
 resolver.define("saveSettings", admin(async ({ payload }) => {
   const { config, problems } = parseRepos(payload.repos);
   const labelProblem = checkSkipLabel(payload.skipLabel);
   if (labelProblem) problems.push(labelProblem);
+  const warn = parseWarnProjects(payload.warnProjects);
+  problems.push(...warn.problems);
   if (problems.length) return { ok: false, problems };
-  await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim() });
+  await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim(), warnProjects: warn.projects });
   if (payload.clearToken) await kvs.deleteSecret(TOKEN);
   else if (payload.token?.trim()) await kvs.setSecret(TOKEN, payload.token.trim());
   if (payload.clearBitbucketToken) await kvs.deleteSecret(BB_TOKEN);
