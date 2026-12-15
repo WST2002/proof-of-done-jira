@@ -179,6 +179,8 @@ test("the mock heads-up never blocks: it is a heads-up kind", async () => {
   const { isHeadsUp, DESCRIBE } = await import("../src/lib/tamper.js");
   assert.equal(isHeadsUp({ kind: "mock-swap" }), true);
   assert.match(DESCRIBE["mock-swap"], /mock/);
+});
+
 // A feature removed with its tests is honest: the code the test file checked is gone too.
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
