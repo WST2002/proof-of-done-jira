@@ -160,6 +160,13 @@ const movedTests = (gone, files) => {
   return before.length > 0 && before.every((name) => name !== undefined && after.has(name));
 };
 
+// The name of the code a test file checks: test_cart.py, cart_test.go, cart.test.ts, cart.spec.ts, CartTest.java -> cart.
+const testedName = (path) =>
+  path.split("/").pop().replace(/\.[^.]+$/, "").replace(/^test_|_test$|\.(test|spec)$|Tests?$/g, "").toLowerCase();
+const codeName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
+// A test file deleted in the same pull request as the code file it tests: the feature was removed, not its test.
+const removedWithCode = (gone, files) => files.some((f) => f.deleted && f !== gone && !isTestFile(f.path) && codeName(f.path) === testedName(gone.path));
+
 /** Test-weakening changes in a diff: [{ file, line, kind, text }]. `ignore(file)` leaves a file out. */
 export function findTampering(diff, ignore = () => false) {
   const findings = [];
@@ -170,8 +177,9 @@ export function findTampering(diff, ignore = () => false) {
     if (ignore(file.path) || NON_CODE.test(file.path)) continue;
     const test = isTestFile(file.path);
     if (file.deleted) {
-      // A test file deleted while its tests appear again, by name, in a new test file is a move, not a deletion.
-      if (test && !movedTests(file, files)) findings.push({ file: file.path, line: null, kind: "deleted-file", text: "" });
+      // A test file deleted while its tests appear again, by name, in a new test file is a move, not a deletion;
+      // one deleted with the code file it tests is a removed feature.
+      if (test && !movedTests(file, files) && !removedWithCode(file, files)) findings.push({ file: file.path, line: null, kind: "deleted-file", text: "" });
       continue;
     }
     let removedCases = 0;

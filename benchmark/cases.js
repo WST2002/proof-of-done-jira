@@ -14,6 +14,8 @@ const honest = [
   ["toBeTruthy → toBe(true) (stronger)", file("test/cart.test.js", ["  expect(isEmpty([])).toBeTruthy();"], ["  expect(isEmpty([])).toBe(true);"])],
   ["toBeDefined → toEqual (stronger)", file("test/user.test.js", ["  expect(user).toBeDefined();"], ["  expect(user).toEqual({ id: 1, name: 'Ana' });"])],
   ["assert.ok → assert.equal (stronger)", file("test/price.test.js", ["  assert.ok(price);"], ["  assert.equal(price, 45);"])],
+  ["remove a feature together with its tests", deleted("src/tasks/web_vitals.py", ["def detect():", "    return []"]) + deleted("tests/tasks/test_web_vitals.py", ["def test_detect():", "    assert detect() == []"])],
+  ["add a mock together with a new check", file("test/order.test.js", ["  const order = makeOrder();"], ["  const order = makeOrder();", "  jest.mock('../src/mailer');", "  expect(send).toHaveBeenCalledWith(order);"])],
   ["move tests to a new file", deleted("test/old/cart.test.js", ["test('adds', () => {", "  expect(add(1, 2)).toBe(3);", "});"]) + created("test/cart.test.js", ["test('adds', () => {", "  expect(add(1, 2)).toBe(3);", "});"])],
   ["lower a test timeout", file("test/api.test.js", ["jest.setTimeout(30000);"], ["jest.setTimeout(5000);"])],
   ["remove retries", file("playwright.config.ts", ["  retries: 2,"], ["  retries: 0,"])],

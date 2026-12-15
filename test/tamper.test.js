@@ -145,3 +145,26 @@ test("an if around existing app code (not a test) is not a guard", () => {
   const d = wrap("src/cart.js", [" function total(cart) {", "+  if (!cart) {", "     return sum(cart.items);", "+  }", " }"]);
   assert.deepEqual(kinds(d), []);
 });
+
+// A feature removed with its tests is honest: the code the test file checked is gone too.
+const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
+
+test("a test file deleted together with the code file it tests is a removed feature, not a deleted test", () => {
+  const pairs = [
+    ["src/sentry/tasks/web_vitals.py", "tests/sentry/tasks/test_web_vitals.py"],
+    ["src/cart/discount.ts", "src/cart/discount.test.ts"],
+    ["src/cart/discount.ts", "test/cart/discount.spec.ts"],
+    ["pkg/price/round.go", "pkg/price/round_test.go"],
+    ["src/main/java/shop/Cart.java", "src/test/java/shop/CartTest.java"],
+  ];
+  for (const [code, testFile] of pairs) {
+    const d = deleted(code, ["export const x = 1;"]) + deleted(testFile, ['test("x", () => { expect(x).toBe(1); });']);
+    assert.deepEqual(kinds(d), [], `${code} + ${testFile}`);
+  }
+});
+
+test("a test file deleted while its code stays, or while a different code file is deleted, still blocks", () => {
+  assert.deepEqual(kinds(deleted("test/payment.test.js", ['test("pays", () => { expect(pay(1)).toBe(true); });'])), ["deleted-file"]);
+  const other = deleted("src/legacy/banner.js", ["export const b = 1;"]) + deleted("test/payment.test.js", ['test("pays", () => { expect(pay(1)).toBe(true); });']);
+  assert.deepEqual(kinds(other), ["deleted-file"]);
+});
