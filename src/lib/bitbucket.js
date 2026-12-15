@@ -61,15 +61,13 @@ export async function linkedBitbucketPullRequests({ fetch, token, repo, key, cac
       const files = await all(get, `${base}/${pr.id}/diffstat?pagelen=100`);
       if (files.length >= 300) throw new Error(`PR #${pr.id} changes 300 or more files, more than Proof of Done can read in full. Split it into smaller pull requests.`);
       const diff = await get(`${base}/${pr.id}/diff`, true);
-      const statuses = await all(get, `${base}/${pr.id}/statuses?pagelen=50`);
       const commits = await all(get, `${base}/${pr.id}/commits?pagelen=50`, 1);
       return {
         files: files.map((f) => f.new?.path ?? f.old?.path).filter(Boolean),
         diff,
-        checks: statuses.map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })),
         ai: detectAI(commits.map((c) => ({ message: c.message, author: c.author?.user?.nickname ?? c.author?.raw }))),
       };
-    });
+    }, async () => (await all(get, `${base}/${pr.id}/statuses?pagelen=50`)).map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })));
     prs.push({
       number: pr.id,
       url: pr.links?.html?.href ?? `https://bitbucket.org/${repo}/pull-requests/${pr.id}`,
