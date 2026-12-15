@@ -95,6 +95,7 @@ Two things are shown as a heads-up, not a block, because they are sometimes deli
 - **No-code work** (design, research, a meeting) carries the label `no-code` and skips the check.
 - **AI agents can ask too:** Rovo agent and MCP tools (`check-done`, `get-test-evidence`, `get-test-timeline`).
 - **Bitbucket merge check:** the same rules on the pull request, before merge.
+- **Light on API limits:** a merged pull request whose CI passed is read once and kept for 30 days, so opening work items again does not spend the GitHub or Bitbucket allowance. Open, running or failed pull requests, and approvals, are always read fresh.
 
 The rules are the same ones used by [proof-of-done](https://github.com/WST2002/claude-code-skills/tree/main/plugins/proof-of-done), a Claude Code plugin that stops an AI agent from saying "done" before the tests pass ([30-second demo](https://youtube.com/shorts/ozlYRXQTs-U)).
 

@@ -2,6 +2,7 @@
 import { detectAI } from "./ai.js";
 import { isTestFile } from "./tamper.js";
 import { approversOf } from "./review.js";
+import { cacheKey, cachedDetails } from "./prcache.js";
 // `fetch` is passed in: Forge's fetch inside the app, the global fetch in tests and the CLI.
 const API = "https://api.github.com";
 const MAX_PRS = 10;
@@ -58,8 +59,8 @@ async function checksOf(get, repo, sha) {
   return (combined.statuses ?? []).map((s) => ({ name: s.context, html_url: s.target_url, status: s.state === "pending" ? "in_progress" : "completed", conclusion: s.state === "success" ? "success" : s.state === "pending" ? null : "failure" }));
 }
 
-/** Pull requests in `repo` ("owner/name") whose title or branch mentions `key`. */
-export async function linkedPullRequests({ fetch, token, repo, key }) {
+/** Pull requests in `repo` ("owner/name") whose title or branch mentions `key`. `cache` (optional) keeps finished ones. */
+export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
   const get = client(fetch, token);
   // Search covers titles across the whole history; GitHub search does not look at branch names,
   // so the most recently updated PRs are also checked by branch name.
@@ -74,29 +75,35 @@ export async function linkedPullRequests({ fetch, token, repo, key }) {
   for (const number of numbers) {
     const pr = known.get(number) ?? (await get(`/repos/${repo}/pulls/${number}`));
     if (!mentions(pr.title, key) && !mentions(pr.head?.ref, key)) continue;
-    const files = await pages(get, `/repos/${repo}/pulls/${pr.number}/files`);
-    if (files.length >= MAX_FILES) throw new Error(`PR #${pr.number} changes ${MAX_FILES} or more files, more than Proof of Done can read in full. Split it into smaller pull requests.`);
-    // The files API leaves out the change of very large files. For a test file, read the whole pull request diff
-    // instead; if even that lacks it, the test change cannot be called honest, so Done is blocked with the reason.
-    const unreadable = files.find((f) => f.status !== "removed" && f.patch === undefined && isTestFile(f.filename) && f.changes > 0);
-    let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : ""}--- a/${f.filename}\n+++ b/${f.filename}\n${f.patch ?? ""}\n`).join("");
-    if (unreadable) {
-      diff = await pullRequestDiff({ fetch, token, repo, number: pr.number });
-      const part = diff.split(/^diff --git /m).find((d) => d.startsWith(`a/${unreadable.filename} `));
-      if (!part || !/^@@/m.test(part)) throw new Error(`GitHub did not return the change to ${unreadable.filename} in PR #${pr.number} (too large), so its tests cannot be verified.`);
-    }
-    const checks = await checksOf(get, repo, pr.head.sha);
-    const commits = await pages(get, `/repos/${repo}/pulls/${pr.number}/commits`, 1);
+    const merged = Boolean(pr.merged_at);
+    const details = await cachedDetails(cache, cacheKey("github", repo, pr.number, pr.head?.sha), merged, async () => {
+      const files = await pages(get, `/repos/${repo}/pulls/${pr.number}/files`);
+      if (files.length >= MAX_FILES) throw new Error(`PR #${pr.number} changes ${MAX_FILES} or more files, more than Proof of Done can read in full. Split it into smaller pull requests.`);
+      // The files API leaves out the change of very large files. For a test file, read the whole pull request diff
+      // instead; if even that lacks it, the test change cannot be called honest, so Done is blocked with the reason.
+      const unreadable = files.find((f) => f.status !== "removed" && f.patch === undefined && isTestFile(f.filename) && f.changes > 0);
+      let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : ""}--- a/${f.filename}\n+++ b/${f.filename}\n${f.patch ?? ""}\n`).join("");
+      if (unreadable) {
+        diff = await pullRequestDiff({ fetch, token, repo, number: pr.number });
+        const part = diff.split(/^diff --git /m).find((d) => d.startsWith(`a/${unreadable.filename} `));
+        if (!part || !/^@@/m.test(part)) throw new Error(`GitHub did not return the change to ${unreadable.filename} in PR #${pr.number} (too large), so its tests cannot be verified.`);
+      }
+      const checks = await checksOf(get, repo, pr.head.sha);
+      const commits = await pages(get, `/repos/${repo}/pulls/${pr.number}/commits`, 1);
+      return {
+        files: files.map((f) => f.filename),
+        diff,
+        checks: checks.map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })),
+        ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
+      };
+    });
     const reviews = await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1);
     prs.push({
       number: pr.number,
       url: pr.html_url,
       sha: pr.head?.sha,
-      merged: Boolean(pr.merged_at),
-      files: files.map((f) => f.filename),
-      diff,
-      checks: checks.map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })),
-      ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
+      merged,
+      ...details,
       approvedBy: approversOf(reviews, pr.user?.login),
     });
   }

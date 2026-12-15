@@ -3,6 +3,7 @@
 import { mentions } from "./github.js";
 import { detectAI } from "./ai.js";
 import { bitbucketApprovers } from "./review.js";
+import { cacheKey, cachedDetails } from "./prcache.js";
 
 const API = "https://api.bitbucket.org/2.0";
 const MAX_PRS = 10;
@@ -46,7 +47,7 @@ async function all(get, url, max = 3) {
 }
 
 /** Pull requests in `repo` ("workspace/name") whose title or source branch mentions `key`. */
-export async function linkedBitbucketPullRequests({ fetch, token, repo, key }) {
+export async function linkedBitbucketPullRequests({ fetch, token, repo, key, cache }) {
   const get = client(fetch, token);
   const base = `/repositories/${repo}/pullrequests`;
   const recent = await all(get, `${base}?state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-updated_on&pagelen=50`, 2);
@@ -55,21 +56,27 @@ export async function linkedBitbucketPullRequests({ fetch, token, repo, key }) {
   if (linked.length > MAX_PRS) throw new Error(`${linked.length} pull requests mention ${key}; Proof of Done reads up to ${MAX_PRS}. Split the work item, or rename old pull requests that no longer belong to it.`);
   const prs = [];
   for (const pr of linked) {
-    const files = await all(get, `${base}/${pr.id}/diffstat?pagelen=100`);
-    if (files.length >= 300) throw new Error(`PR #${pr.id} changes 300 or more files, more than Proof of Done can read in full. Split it into smaller pull requests.`);
-    const diff = await get(`${base}/${pr.id}/diff`, true);
-    const statuses = await all(get, `${base}/${pr.id}/statuses?pagelen=50`);
-    const commits = await all(get, `${base}/${pr.id}/commits?pagelen=50`, 1);
+    const merged = pr.state === "MERGED";
+    const details = await cachedDetails(cache, cacheKey("bitbucket", repo, pr.id, pr.source?.commit?.hash), merged, async () => {
+      const files = await all(get, `${base}/${pr.id}/diffstat?pagelen=100`);
+      if (files.length >= 300) throw new Error(`PR #${pr.id} changes 300 or more files, more than Proof of Done can read in full. Split it into smaller pull requests.`);
+      const diff = await get(`${base}/${pr.id}/diff`, true);
+      const statuses = await all(get, `${base}/${pr.id}/statuses?pagelen=50`);
+      const commits = await all(get, `${base}/${pr.id}/commits?pagelen=50`, 1);
+      return {
+        files: files.map((f) => f.new?.path ?? f.old?.path).filter(Boolean),
+        diff,
+        checks: statuses.map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })),
+        ai: detectAI(commits.map((c) => ({ message: c.message, author: c.author?.user?.nickname ?? c.author?.raw }))),
+      };
+    });
     prs.push({
       number: pr.id,
       url: pr.links?.html?.href ?? `https://bitbucket.org/${repo}/pull-requests/${pr.id}`,
-      merged: pr.state === "MERGED",
+      merged,
       sha: pr.source?.commit?.hash,
-      files: files.map((f) => f.new?.path ?? f.old?.path).filter(Boolean),
-      diff,
-      checks: statuses.map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })),
-      ai: detectAI(commits.map((c) => ({ message: c.message, author: c.author?.user?.nickname ?? c.author?.raw }))),
-      // The list leaves out participants, so the pull request itself is read for who approved it.
+      ...details,
+      // The list leaves out participants, so the pull request itself is read for who approved it (never cached).
       approvedBy: bitbucketApprovers(await get(`${base}/${pr.id}`)),
     });
   }

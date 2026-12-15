@@ -74,8 +74,8 @@ async function strictEvaluate(key) {
   if (!repo) return { done: false, repo, prs: [], problems: [], message: "Proof of Done is not set up for this project yet: a Jira admin can add the GitHub or Bitbucket repository under Jira settings → Apps → Proof of Done settings." };
   try {
     const prs = repo.startsWith("bitbucket:")
-      ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key })
-      : await linkedPullRequests({ fetch: api.fetch, token, repo, key });
+      ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key, cache: kvs })
+      : await linkedPullRequests({ fetch: api.fetch, token, repo, key, cache: kvs });
     const v = { ...verdict(prs, { skipLabel, reviewRequired: reviewRequiredFor(key, reviewProjects) }), repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha, approvedBy }) => ({ number, url, merged, checks, files: files.length, ai, sha, approvedBy })) };
     if (v.done) return v;
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
@@ -159,8 +159,8 @@ export async function getTestTimeline(payload) {
 
 async function timelinesFor(repo, key, token, bitbucketToken) {
   const prs = repo.startsWith("bitbucket:")
-    ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key })
-    : await linkedPullRequests({ fetch: api.fetch, token, repo, key });
+    ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key, cache: kvs })
+    : await linkedPullRequests({ fetch: api.fetch, token, repo, key, cache: kvs });
   if (!prs.length) return { message: "No pull request mentions this work item yet." };
   const timelines = [];
   for (const pr of prs) {
