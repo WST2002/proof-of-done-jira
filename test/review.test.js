@@ -68,3 +68,8 @@ test("the receipt names who approved each pull request", () => {
   assert.match(t, /approved by maya, ravi/);
   assert.doesNotMatch(JSON.stringify(receipt({ done: true, warnings: [], prs: [{ number: 7, url: "u", files: 2, checks: [] }] })), /approved by/);
 });
+
+test("a re-recorded snapshot is a test change, so it needs a review too when the setting is on", () => {
+  const snap = { ...pr, files: ["src/__snapshots__/Cart.test.jsx.snap"], diff: "", approvedBy: [] };
+  assert.deepEqual(verdict([snap], { reviewRequired: true }).problems.map((p) => p.kind), ["no-review"]);
+});
