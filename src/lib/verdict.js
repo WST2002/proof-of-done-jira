@@ -40,7 +40,7 @@ const WHY = {
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 const WARN_ONLY = new Set(["swallowed"]);
 
-function prProblems(pr, warnings) {
+function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   const name = `PR #${pr.number}`;
   const out = [];
   const add = (kind, text) => out.push({ kind, pr: pr.number, url: pr.url, text: `${name}: ${text}` });
@@ -61,6 +61,11 @@ function prProblems(pr, warnings) {
   // Work whose commits credit an AI agent must prove itself with at least one new exact assertion, not just touched test files.
   if (pr.ai && code.length && !addsExactAssertion(pr.diff ?? "")) add("ai-no-assertion", `its commits credit ${pr.ai} and it adds no new exact assertion to a test.`);
 
+  // Approvals that could not be read count as none, so this rule fails closed.
+  const tests = pr.files.filter(isTestFile);
+  if (reviewRequired && tests.length && !(pr.approvedBy ?? []).length)
+    add("no-review", `changes tests (${tests.slice(0, 3).join(", ")}) and nobody but its author has approved it. This project needs a review when tests change.`);
+
   const all = findTampering(pr.diff ?? "");
   for (const f of all.filter((x) => WARN_ONLY.has(x.kind))) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]} (${f.text}).`);
   const findings = all.filter((x) => !WARN_ONLY.has(x.kind));
@@ -75,10 +80,10 @@ function prProblems(pr, warnings) {
 }
 
 /** prs: [{ number, url, merged, files: [path], diff, checks: [{ name, status, conclusion }] }] */
-export function verdict(prs, { skipLabel = "no-code" } = {}) {
+export function verdict(prs, { skipLabel = "no-code", reviewRequired = false } = {}) {
   const warnings = [];
   const problems = prs.length
-    ? prs.flatMap((pr) => prProblems(pr, warnings))
+    ? prs.flatMap((pr) => prProblems(pr, warnings, { reviewRequired }))
     : [{ kind: "no-pr", text: "No pull request mentions this work item. Put the key in the PR title or branch name." }];
   const heads = warnings.length ? ["Heads-up (not blocking):", ...warnings.map((w) => `• ${w.text}`)] : [];
   const message = problems.length

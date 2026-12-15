@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { linkedPullRequests, pullMentions, pullRequestDiff } from "../src/lib/github.js";
 import { verdict } from "../src/lib/verdict.js";
+import { approversOf } from "../src/lib/review.js";
 
 test("finds the PR that mentions the key and reads its files, diff and checks", async () => {
   const prs = await linkedPullRequests({ fetch, token: process.env.GITHUB_TOKEN, repo: "WST2002/claude-code-skills", key: "0.4.2" });
@@ -13,6 +14,7 @@ test("finds the PR that mentions the key and reads its files, diff and checks", 
   assert.match(pr.diff, /^diff --git a\//m);
   assert.ok(pr.checks.length > 0, "no check runs read");
   assert.ok(pr.checks.every((c) => c.status === "completed"));
+  assert.deepEqual(pr.approvedBy, [], "PR #18 was merged with no review");
   console.log(verdict([pr]).message);
 });
 
@@ -71,4 +73,12 @@ test("a check that ran twice on the same commit (push and pull request) is liste
   const [pr] = await linkedPullRequests({ fetch, token: process.env.GITHUB_TOKEN, repo: "WST2002/proof-of-done-demo", key: "DEMO-2" });
   assert.deepEqual(pr.checks.map((c) => c.name), ["test"]);
   assert.equal(pr.checks[0].conclusion, "success");
+});
+
+test("approvers are read from GitHub's real reviews: the reviewer counts, the author never does", async () => {
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) };
+  const reviews = await (await fetch("https://api.github.com/repos/facebook/react/pulls/38751/reviews", { headers })).json();
+  const approvers = approversOf(reviews, "rubennorte");
+  assert.ok(approvers.includes("javache"), JSON.stringify(reviews.map((r) => [r.user?.login, r.state])));
+  assert.ok(!approvers.includes("rubennorte"));
 });

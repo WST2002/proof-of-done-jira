@@ -24,6 +24,7 @@ export function receipt(v, at = new Date()) {
         link(`PR #${pr.number}`, pr.url),
         txt(` merged${pr.sha ? ` at commit ${pr.sha.slice(0, 7)}` : ""} · ${pr.files} file${pr.files === 1 ? "" : "s"} · `),
         ...(pr.checks.length ? pr.checks.flatMap((c, i) => (i ? [txt(", "), checkNode(c)] : [checkNode(c)])) : [txt("no CI checks")]),
+        ...(pr.approvedBy?.length ? [txt(` · approved by ${pr.approvedBy.join(", ")}`)] : []),
         ...(pr.ai ? [txt(` · commits credit ${pr.ai}, and it adds a new exact assertion`)] : []),
       )),
     });

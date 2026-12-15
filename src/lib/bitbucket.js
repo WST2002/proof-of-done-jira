@@ -2,6 +2,7 @@
 // Returns the same shape as github.js, so verdict.js judges both the same way.
 import { mentions } from "./github.js";
 import { detectAI } from "./ai.js";
+import { bitbucketApprovers } from "./review.js";
 
 const API = "https://api.bitbucket.org/2.0";
 const MAX_PRS = 10;
@@ -68,6 +69,8 @@ export async function linkedBitbucketPullRequests({ fetch, token, repo, key }) {
       diff,
       checks: statuses.map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })),
       ai: detectAI(commits.map((c) => ({ message: c.message, author: c.author?.user?.nickname ?? c.author?.raw }))),
+      // The list leaves out participants, so the pull request itself is read for who approved it.
+      approvedBy: bitbucketApprovers(await get(`${base}/${pr.id}`)),
     });
   }
   return prs;
