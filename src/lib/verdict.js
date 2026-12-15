@@ -58,7 +58,7 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   if (snaps.length && !code.length) warn(`${snaps.slice(0, 3).join(", ")} re-records the expected output but no code changed, so check the new snapshot is right.`);
 
   const all = findTampering(pr.diff ?? "");
-  for (const f of all.filter(isHeadsUp)) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]} (${f.text}).`);
+  for (const f of all.filter(isHeadsUp)) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]}${f.text ? ` (${f.text})` : ""}.`);
   const findings = all.filter((x) => !isHeadsUp(x));
   if (findings.length) {
     const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]}${f.text && f.kind !== "removed-tests" && f.kind !== "removed-assertions" ? ` (${f.text})` : ""}`);

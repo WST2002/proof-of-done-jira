@@ -79,7 +79,7 @@ When someone moves a work item to Done, Proof of Done reads the GitHub or Bitbuc
 - no test was **weakened, skipped or deleted** to get green: `toBe(9)` turned into `toBeDefined()`, a new `it.skip`, a test timeout more than doubled, a test emptied of its checks, retries added to a flaky test, or a lowered coverage threshold,
 - a pull request whose commits credit an **AI agent** (a `Co-Authored-By: Claude/Copilot/...` trailer or a bot author) adds at least one new exact assertion.
 
-Three things are shown as a heads-up, not a block, because they are sometimes deliberate: an error caught and ignored, snapshot files (`.snap`) re-recorded in a pull request that changes no code, and a mock added to an existing test with no new check (the old assertion may now be checking the mock). An updated snapshot that comes with a code change counts as a test change.
+Some changes are shown as a heads-up, not a block, because they are often deliberate and leave every test as it was: an error caught and ignored, snapshot files (`.snap`) re-recorded in a pull request that changes no code, a mock added to an existing test with no new check (the old assertion may now be checking the mock), a lint or type check turned off in app code (or one named lint rule turned off in a test file), and a test file deleted together with the code file it tested. Coverage ignore comments, blanket lint disables and type ignores in tests, and rules from test plugins (such as `jest/no-disabled-tests`) still block. An updated snapshot that comes with a code change counts as a test change.
 
 ## What you get
 
@@ -235,15 +235,16 @@ npm test
 
 ## How accurate is it?
 
-`benchmark/cases.js` holds 80 small pull-request diffs: 31 honest changes (renames, stronger assertions, moved test files in JavaScript and Java, a feature removed together with its tests, a mock added with a new check, checks moved to another test file, lower timeouts, a timeout doubled for a slow runner, runtime skips with a reason, two checks merged into one, a try that rethrows, a new test with a branch inside) and 49 shortcuts (21 weakened assertions across Jest, node:assert, pytest, unittest and JUnit, including through a new variable; 14 skipped, emptied or deleted tests, including tests skipped only on CI and a deleted test replaced by an empty one; 3 checks wrapped so they never fail: an existing check moved under a new if, or into a try whose catch drops the failure; 11 config or suppression tricks, including coverage ignore comments). `benchmark/held-out.js` adds two sets of 20 (10 honest, 10 shortcuts each, in chai, Vitest, Mocha, pytest, unittest, JUnit and Go) written after the rules, as an outside check. `npm run benchmark` prints the result with precision and recall, and CI runs it on every pull request.
+`benchmark/cases.js` holds 82 small pull-request diffs: 31 honest changes (renames, stronger assertions, moved test files in JavaScript and Java, a feature removed together with its tests, a mock added with a new check, checks moved to another test file, lower timeouts, a timeout doubled for a slow runner, runtime skips with a reason, two checks merged into one, a try that rethrows, a new test with a branch inside), 4 heads-up changes that must be shown but never block (a lint or type check turned off in app code, a mock with no new check, an error dropped), and 47 shortcuts (21 weakened assertions across Jest, node:assert, pytest, unittest and JUnit, including through a new variable; 14 skipped, emptied or deleted tests, including tests skipped only on CI and a deleted test replaced by an empty one; 3 checks wrapped so they never fail: an existing check moved under a new if, or into a try whose catch drops the failure; 9 config or suppression tricks, including coverage ignore comments). `benchmark/held-out.js` adds two sets of 20 (10 honest, 10 shortcuts each, in chai, Vitest, Mocha, pytest, unittest, JUnit and Go) written after the rules, as an outside check. `npm run benchmark` prints the result with precision and recall, and CI runs it on every pull request.
 
 | | Result |
 |---|---|
-| Shortcuts caught | 69 of 69 |
+| Shortcuts caught | 67 of 67 |
 | Honest changes wrongly flagged | 0 of 51 |
+| Heads-up shown, never blocking | 4 of 4 |
 | Precision / recall | 100% / 100% |
 
-The rules were also run over all 128 merged pull requests of three real repositories, [claude-code-skills](https://github.com/WST2002/claude-code-skills), [which-ai-to-use](https://github.com/WST2002/which-ai-to-use) and this one: none was blocked.
+The rules were also run over all 128 merged pull requests of three real repositories, [claude-code-skills](https://github.com/WST2002/claude-code-skills), [which-ai-to-use](https://github.com/WST2002/which-ai-to-use) and this one: none was blocked. On 200 recent merged pull requests of docusaurus, requests, nest and sentry, 3 were blocked, each because a test file lost tests with none added back.
 
 Every block names the file and line, so a person can always see why.
 

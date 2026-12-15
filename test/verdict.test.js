@@ -161,3 +161,18 @@ test("a snapshot file is never read as code that needs a test", () => {
   const v = verdict([{ ...goodPr, files: ["tests/__snapshots__/api.snap"], diff: diff("tests/__snapshots__/api.snap", ["a"], ["b"]) }]);
   assert.ok(!kinds(v).includes("no-test-change"));
 });
+
+test("a lint suppression in app code and a feature removed with its tests are heads-ups: Done passes and the reason is shown", () => {
+  const gone = (path, line) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-${line}\n`;
+  const pr = {
+    ...goodPr,
+    files: [...goodPr.files, "src/banner.js", "test/banner.test.js", "src/cart.js"],
+    diff: goodPr.diff + gone("src/banner.js", "export const b = 1;") + gone("test/banner.test.js", "test('b', () => expect(b).toBe(1));") + diff("src/cart.js", ["const a = 1;"], ["const a = 1; // eslint-disable-line no-unused-vars"]),
+  };
+  const v = verdict([pr]);
+  assert.equal(v.done, true);
+  assert.deepEqual(v.problems, []);
+  assert.match(v.message, /Heads-up \(not blocking\)/);
+  assert.match(v.message, /test\/banner\.test\.js deletes a test file together with the code it tested\./);
+  assert.match(v.message, /src\/cart\.js:1 turns off a lint or type check that does not guard a test \(/);
+});

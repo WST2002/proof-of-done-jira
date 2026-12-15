@@ -8,9 +8,12 @@ const BLOCKING = (f) => !isHeadsUp(f);
 
 const score = (set) =>
   set.map((c) => {
-    const kinds = findTampering(c.diff).filter(BLOCKING).map((f) => f.kind);
+    const all = findTampering(c.diff);
+    const kinds = all.filter(BLOCKING).map((f) => f.kind);
     const flagged = kinds.length > 0;
-    return { ...c, kinds, flagged, ok: (c.expect === "flag") === flagged };
+    const shown = all.some(isHeadsUp);
+    const ok = c.expect === "heads-up" ? !flagged && shown : (c.expect === "flag") === flagged;
+    return { ...c, kinds, flagged, shown, ok };
   });
 
 const rows = [...score(cases), ...score(heldOut), ...score(heldOut2)];
@@ -27,10 +30,12 @@ const caught = tampering.filter((r) => r.flagged).length;
 const falseAlarms = honest.filter((r) => r.flagged).length;
 const pct = (n) => `${Math.round(n * 1000) / 10}%`;
 console.log(`\nCaught ${caught} of ${tampering.length} tampering cases; false alarms on ${falseAlarms} of ${honest.length} honest changes.`);
+const reviewOnly = rows.filter((r) => r.expect === "heads-up");
+console.log(`Heads-up shown, never blocking, on ${reviewOnly.filter((r) => r.ok).length} of ${reviewOnly.length} review-only changes.`);
 console.log(`Precision ${pct(caught / (caught + falseAlarms))} (blocks that were right), recall ${pct(caught / tampering.length)} (tricks caught).`);
 const wrong = rows.filter((r) => !r.ok);
 if (wrong.length) {
   console.log("\nNot right:");
-  for (const r of wrong) console.log(`- [${r.group}] ${r.name}: ${r.flagged ? `flagged as ${r.kinds.join(", ")}` : "missed"}`);
+  for (const r of wrong) console.log(`- [${r.group}] ${r.name}: ${r.flagged ? `flagged as ${r.kinds.join(", ")}` : r.expect === "heads-up" ? "no heads-up" : "missed"}`);
 }
 process.exitCode = wrong.length ? 1 : 0;
