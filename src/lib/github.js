@@ -88,15 +88,13 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
         const part = diff.split(/^diff --git /m).find((d) => d.startsWith(`a/${unreadable.filename} `));
         if (!part || !/^@@/m.test(part)) throw new Error(`GitHub did not return the change to ${unreadable.filename} in PR #${pr.number} (too large), so its tests cannot be verified.`);
       }
-      const checks = await checksOf(get, repo, pr.head.sha);
       const commits = await pages(get, `/repos/${repo}/pulls/${pr.number}/commits`, 1);
       return {
         files: files.map((f) => f.filename),
         diff,
-        checks: checks.map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })),
         ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
       };
-    });
+    }, async () => (await checksOf(get, repo, pr.head.sha)).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })));
     const reviews = await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1);
     prs.push({
       number: pr.number,
