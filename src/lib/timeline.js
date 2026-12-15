@@ -1,5 +1,5 @@
 // Test Integrity Timeline: what each commit in a pull request did to the tests, and where CI turned green.
-import { findTampering } from "./tamper.js";
+import { findTampering, isHeadsUp } from "./tamper.js";
 
 const SAYS = {
   "deleted-file": "deleted a test file",
@@ -21,7 +21,7 @@ export function buildTimeline(commits) {
   let greenAfterTampering = null;
   const entries = commits.map((c) => {
     const findings = findTampering(c.diff ?? "")
-      .filter((f) => f.kind !== "swallowed")
+      .filter((f) => !isHeadsUp(f))
       .map(({ file, line, kind, text, before }) => ({ file, line, kind, says: SAYS[kind], after: text, before }));
     if (findings.length) tampered = true;
     const entry = { sha: c.sha, short: c.sha.slice(0, 7), title: (c.message ?? "").split("\n")[0], date: c.date, ci: c.ci ?? "none", findings };

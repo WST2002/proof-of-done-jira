@@ -146,6 +146,39 @@ test("an if around existing app code (not a test) is not a guard", () => {
   assert.deepEqual(kinds(d), []);
 });
 
+// A mock added behind an existing test: the assertion reads the same, but may now check the mock.
+const created = (path, added) => `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${added.length} @@\n${added.map((l) => `+${l}`).join("\n")}\n`;
+
+test("a mock added to an existing test file with no new check is a heads-up", () => {
+  for (const line of [
+    'jest.mock("../src/pricing");',
+    'vi.mock("../src/pricing", () => ({ total: () => 90 }));',
+    'jest.spyOn(pricing, "total").mockReturnValue(90);',
+    "sinon.stub(pricing, 'total').returns(90)",
+    '@patch("shop.pricing.total", return_value=90)',
+    'mocker.patch("shop.pricing.total", return_value=90)',
+    "when(pricing.total(cart)).thenReturn(90);",
+  ]) {
+    const f = findTampering(diff("test/cart.test.js", ["  const cart = makeCart();"], ["  const cart = makeCart();", `  ${line}`]));
+    assert.deepEqual(f.map((x) => x.kind), ["mock-swap"], line);
+  }
+});
+
+test("a mock that comes with a new check or a new test, or lives in a new test file, is not flagged", () => {
+  assert.deepEqual(kinds(diff("test/cart.test.js", ["  x();"], ['  jest.mock("../src/mailer");', "  expect(send).toHaveBeenCalledWith(order);"])), []);
+  assert.deepEqual(kinds(diff("test/cart.test.js", ["});"], ["});", 'test("emails the receipt", () => {', '  jest.mock("../src/mailer");'])), []);
+  assert.deepEqual(kinds(created("test/new.test.js", ['jest.mock("../src/mailer");', 'test("x", () => {});'])), []);
+});
+
+test("a mock that only moved inside the file, and an HTTP patch call in code, are not flagged", () => {
+  assert.deepEqual(kinds(diff("test/cart.test.js", ['  jest.mock("../src/mailer");', "  a();"], ["  a();", '  jest.mock("../src/mailer");'])), []);
+  assert.deepEqual(kinds(diff("src/api.js", ["  return 1;"], ['  return api.patch("/cart", body);'])), []);
+});
+
+test("the mock heads-up never blocks: it is a heads-up kind", async () => {
+  const { isHeadsUp, DESCRIBE } = await import("../src/lib/tamper.js");
+  assert.equal(isHeadsUp({ kind: "mock-swap" }), true);
+  assert.match(DESCRIBE["mock-swap"], /mock/);
 // A feature removed with its tests is honest: the code the test file checked is gone too.
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 

@@ -1,10 +1,10 @@
 // Runs the tampering rules over the benchmark and the held-out sets, and prints what was caught, missed and wrongly flagged.
-import { findTampering } from "../src/lib/tamper.js";
+import { findTampering, isHeadsUp } from "../src/lib/tamper.js";
 import { cases } from "./cases.js";
 import { heldOut, heldOut2 } from "./held-out.js";
 
 // Heads-up only findings (a dropped error) never block, so they don't count as a flag here.
-const BLOCKING = (f) => f.kind !== "swallowed";
+const BLOCKING = (f) => !isHeadsUp(f);
 
 const score = (set) =>
   set.map((c) => {
