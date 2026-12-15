@@ -10,6 +10,7 @@ import { verdict } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
+import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
 import { afterDone } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
@@ -29,7 +30,7 @@ async function settings() {
   const token = (await kvs.getSecret(TOKEN)) || process.env.GITHUB_TOKEN;
   const skipLabel = saved.skipLabel ?? DEFAULT_SKIP_LABEL;
   const bitbucketToken = await kvs.getSecret(BB_TOKEN);
-  return { config, token, bitbucketToken, skipLabel, warnProjects: saved.warnProjects ?? [] };
+  return { config, token, bitbucketToken, skipLabel, warnProjects: saved.warnProjects ?? [], reviewProjects: saved.reviewProjects ?? [] };
 }
 
 // A Jira REST call as the app or as the person using the page; throws Jira's own message on failure.
@@ -66,7 +67,7 @@ async function evaluate(key) {
 }
 
 async function strictEvaluate(key) {
-  const { config, token, bitbucketToken, skipLabel } = await settings();
+  const { config, token, bitbucketToken, skipLabel, reviewProjects } = await settings();
   const skipped = skipReason(await labelsOf(key), skipLabel);
   if (skipped) return { done: true, skipped: true, repo: "", prs: [], problems: [], message: skipped };
   const repo = repoFor(config, key);
@@ -75,7 +76,7 @@ async function strictEvaluate(key) {
     const prs = repo.startsWith("bitbucket:")
       ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key })
       : await linkedPullRequests({ fetch: api.fetch, token, repo, key });
-    const v = { ...verdict(prs, { skipLabel }), repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha }) => ({ number, url, merged, checks, files: files.length, ai, sha })) };
+    const v = { ...verdict(prs, { skipLabel, reviewRequired: reviewRequiredFor(key, reviewProjects) }), repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha, approvedBy }) => ({ number, url, merged, checks, files: files.length, ai, sha, approvedBy })) };
     if (v.done) return v;
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
     // Read from app storage, never from an issue property: anyone who can edit a work item can write its properties.
@@ -302,8 +303,8 @@ resolver.define("githubAccess", admin(async () =>
 ));
 
 resolver.define("getSettings", admin(async () => {
-  const { config, skipLabel, warnProjects } = await settings();
-  return { repos: formatRepos(config), skipLabel, warnProjects: formatWarnProjects(warnProjects), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
+  const { config, skipLabel, warnProjects, reviewProjects } = await settings();
+  return { repos: formatRepos(config), skipLabel, warnProjects: formatWarnProjects(warnProjects), reviewProjects: formatWarnProjects(reviewProjects), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
 }));
 
 resolver.define("saveSettings", admin(async ({ payload }) => {
@@ -312,8 +313,10 @@ resolver.define("saveSettings", admin(async ({ payload }) => {
   if (labelProblem) problems.push(labelProblem);
   const warn = parseWarnProjects(payload.warnProjects);
   problems.push(...warn.problems);
+  const review = parseReviewProjects(payload.reviewProjects);
+  problems.push(...review.problems);
   if (problems.length) return { ok: false, problems };
-  await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim(), warnProjects: warn.projects });
+  await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim(), warnProjects: warn.projects, reviewProjects: review.projects });
   if (payload.clearToken) await kvs.deleteSecret(TOKEN);
   else if (payload.token?.trim()) await kvs.setSecret(TOKEN, payload.token.trim());
   if (payload.clearBitbucketToken) await kvs.deleteSecret(BB_TOKEN);

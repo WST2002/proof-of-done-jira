@@ -88,9 +88,10 @@ Two things are shown as a heads-up, not a block, because they are sometimes deli
 - **Test timeline:** every commit of the pull request with its CI result, marking the commit where CI turned green after the tests were changed.
 - **Create a task to fix this:** one click turns a block into a sub-task (or linked Task) with the file, line, before and after, and the pull request link written in. No duplicates.
 - **Proof of Done dashboard** in every project for team leads: ready, blocked now, tests changed to pass, overrides, with the reason for each.
-- **Audit receipt** on Done: the merged pull requests, the commit checked, the CI runs and the rules version.
+- **Audit receipt** on Done: the merged pull requests, the commit checked, the CI runs, who approved each pull request and the rules version.
 - **Override with a reason** for the rare wrong block, kept on the work item.
 - **Warn first, block later:** list a project under **Warn only** in settings and a failed check lets the work item reach Done with a warning receipt that says what would have blocked it. Take the project off the list to switch on blocking once the team trusts the catches.
+- **A person reads the test changes:** list a project under **Review required when tests change** in settings, and a pull request that changes a test needs an approval from someone other than its author (a GitHub review or a Bitbucket approval) before Done.
 - **No-code work** (design, research, a meeting) carries the label `no-code` and skips the check.
 - **AI agents can ask too:** Rovo agent and MCP tools (`check-done`, `get-test-evidence`, `get-test-timeline`).
 - **Bitbucket merge check:** the same rules on the pull request, before merge.

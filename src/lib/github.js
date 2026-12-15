@@ -1,6 +1,7 @@
 // Reads the pull requests that mention a Jira key from GitHub: merged state, changed files, diff, check runs.
 import { detectAI } from "./ai.js";
 import { isTestFile } from "./tamper.js";
+import { approversOf } from "./review.js";
 // `fetch` is passed in: Forge's fetch inside the app, the global fetch in tests and the CLI.
 const API = "https://api.github.com";
 const MAX_PRS = 10;
@@ -86,6 +87,7 @@ export async function linkedPullRequests({ fetch, token, repo, key }) {
     }
     const checks = await checksOf(get, repo, pr.head.sha);
     const commits = await pages(get, `/repos/${repo}/pulls/${pr.number}/commits`, 1);
+    const reviews = await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1);
     prs.push({
       number: pr.number,
       url: pr.html_url,
@@ -95,6 +97,7 @@ export async function linkedPullRequests({ fetch, token, repo, key }) {
       diff,
       checks: checks.map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })),
       ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
+      approvedBy: approversOf(reviews, pr.user?.login),
     });
   }
   return prs;
