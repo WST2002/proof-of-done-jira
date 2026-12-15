@@ -87,7 +87,7 @@ An error caught and ignored is shown as a heads-up, not a block, because it is s
 - **Done is hidden while the last check failed** (optional workflow condition), and checked again at the moment someone moves the work item.
 - **Test timeline:** every commit of the pull request with its CI result, marking the commit where CI turned green after the tests were changed.
 - **Create a task to fix this:** one click turns a block into a sub-task (or linked Task) with the file, line, before and after, and the pull request link written in. No duplicates.
-- **Proof of Done dashboard** in every project for team leads: ready, blocked now, tests changed to pass, overrides, with the reason for each.
+- **Proof of Done dashboard** in every project for team leads: ready, blocked now, tests changed to pass, overrides, with the reason for each, and which checks get overridden most (a noisy check, or work pushed through under pressure).
 - **Audit receipt** on Done: the merged pull requests, the commit checked, the CI runs and the rules version.
 - **Override with a reason** for the rare wrong block, kept on the work item.
 - **Warn first, block later:** list a project under **Warn only** in settings and a failed check lets the work item reach Done with a warning receipt that says what would have blocked it. Take the project off the list to switch on blocking once the team trusts the catches.

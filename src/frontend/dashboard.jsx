@@ -148,6 +148,17 @@ function Dashboard() {
         />
       </Stack>
 
+      {d.overrideRates?.length ? (
+        <Stack space="space.100">
+          <Heading size="medium">Which checks get overridden</Heading>
+          <Text color="color.text.subtle">A check that is overridden again and again is either too strict for this team, or work is being pushed through under pressure. Worth a look either way.</Text>
+          <DynamicTable
+            head={head(["check", "Check"], ["blocks", "Blocks", 15], ["overridden", "Overridden", 15], ["rate", "Rate", 12])}
+            rows={d.overrideRates.map((r) => ({ key: r.kind, cells: [{ key: "check", content: r.label }, { key: "blocks", content: String(r.blocks) }, { key: "overridden", content: String(r.overridden) }, { key: "rate", content: `${r.rate}%` }] }))}
+          />
+        </Stack>
+      ) : null}
+
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Button onClick={load}>Refresh</Button>
         <Text color="color.text.subtle">

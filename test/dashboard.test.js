@@ -125,3 +125,33 @@ test("a work item let through by warn mode keeps its blocker and counts as warne
   assert.deepEqual(d.warned.map((w) => w.key), ["SHOP-9"]);
   assert.match(d.warned[0].blocker, /PR #2/);
 });
+
+const over = (v) => ({ ...v, done: true, overridden: { accountId: "abc", reason: "deadline", at: "2026-11-12T10:00:00Z" } });
+const item = (key, v) => ({ key, summary: key, status: "Done", record: checkRecord(v, at) });
+
+test("override rate per check: how often each kind of block was let through, most overridden first", () => {
+  const d = summarize([
+    item("SHOP-1", over(weakened)),
+    item("SHOP-2", weakened),
+    item("SHOP-3", over(unmerged)),
+    item("SHOP-4", unmerged),
+    item("SHOP-5", unmerged),
+    item("SHOP-6", honest),
+  ]);
+  assert.deepEqual(d.overrideRates.map(({ kind, blocks, overridden }) => [kind, blocks, overridden]), [
+    ["tampering", 2, 1],
+    ["not-merged", 3, 1],
+  ]);
+  assert.match(d.overrideRates[0].label, /tests changed to pass/i);
+  assert.equal(d.overrideRates[0].rate, 50);
+  assert.equal(d.overrideRates[1].rate, 33);
+});
+
+test("with no override at all there is no override-rate table, and passing work never counts as a block", () => {
+  assert.deepEqual(summarize([item("SHOP-1", weakened), item("SHOP-2", honest)]).overrideRates, []);
+});
+
+test("each project row on the settings page carries the share of its blocks that were overridden", () => {
+  const rows = byProject([item("SHOP-1", over(weakened)), item("SHOP-2", weakened), item("SHOP-3", weakened), item("SHOP-4", weakened), item("WEB-1", weakened)]);
+  assert.deepEqual(rows.map((r) => [r.project, r.overrideRate]), [["SHOP", 25], ["WEB", 0]]);
+});
