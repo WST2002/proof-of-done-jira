@@ -13,7 +13,8 @@ const when = (d) => d.toLocaleString("en-GB", { day: "numeric", month: "short", 
 
 /** Atlassian Document Format comment for a passed check `v` (from check()). */
 export function receipt(v, at = new Date()) {
-  const content = [para(bold("✅ Proof of Done audit receipt"), txt(` · moved to Done on ${when(at)}`))];
+  const title = v.warned ? "⚠️ Proof of Done audit receipt: moved to Done in warn-only mode" : "✅ Proof of Done audit receipt";
+  const content = [para(bold(title), txt(` · moved to Done on ${when(at)}`))];
   if (v.skipped) {
     content.push(para(txt(v.message)));
   } else {
@@ -27,7 +28,9 @@ export function receipt(v, at = new Date()) {
       )),
     });
     content.push(
-      v.overridden
+      v.warned
+        ? para(txt(v.message))
+        : v.overridden
         ? para(bold("Moved to Done by override: "), { type: "mention", attrs: { id: v.overridden.accountId } }, txt(` overrode the check. Reason: ${v.overridden.reason}`))
         : para(txt("No test was weakened, skipped or deleted, and code changes came with test changes.")),
     );

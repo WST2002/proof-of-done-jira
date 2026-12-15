@@ -29,8 +29,8 @@ const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.sh
 const CHART = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", width: "100%", maxWidth: "460px" });
 // [key, title, width%]: the work item column is wide enough that a key like DEMO-3 stays on one line.
 const head = (...cells) => ({ cells: cells.map(([key, content, width]) => ({ key, content, ...(width ? { width } : {}) })) });
-// Jira's own status colours: green ready, red blocked, blue override, grey no code.
-const COLORS = { ready: "#1F845A", blocked: "#C9372C", overridden: "#0C66E4", noCode: "#8590A2" };
+// Jira's own status colours: green ready, red blocked, blue override, amber warn only, grey no code.
+const COLORS = { ready: "#1F845A", blocked: "#C9372C", overridden: "#0C66E4", warned: "#B38600", noCode: "#8590A2" };
 
 function Dashboard() {
   const [d, setD] = useState(null);
@@ -54,6 +54,7 @@ function Dashboard() {
     { result: "Ready for Done", count: c.ready, color: COLORS.ready },
     { result: "Blocked now", count: c.blocked, color: COLORS.blocked },
     { result: "Done by override", count: c.overridden, color: COLORS.overridden },
+    { result: "Done in warn-only mode", count: c.warned ?? 0, color: COLORS.warned },
     { result: "No code needed", count: c.noCode, color: COLORS.noCode },
   ].filter((r) => r.count);
   const latest = d.caught.flatMap((x) => x.caught.map((e) => ({ ...e, key: x.key }))).slice(0, 5);
@@ -71,6 +72,7 @@ function Dashboard() {
         <Tile value={c.blocked} label="blocked now" tag="Blocked" appearance="removed" />
         <Tile value={c.caught} label="tests changed to pass" tag="Caught" appearance="moved" />
         <Tile value={c.overridden} label="let through with a reason" tag="Override" appearance="inprogress" />
+        {c.warned ? <Tile value={c.warned} label="would be blocked, warn only" tag="Warn only" appearance="moved" /> : null}
       </Inline>
 
       <Inline space="space.200" shouldWrap alignBlock="stretch">
@@ -108,6 +110,17 @@ function Dashboard() {
           rowsPerPage={10}
         />
       </Stack>
+
+      {d.warned?.length ? (
+        <Stack space="space.100">
+          <Heading size="medium">Would be blocked: warn only</Heading>
+          <DynamicTable
+            head={head(["key", "Work item", 12], ["summary", "Summary"], ["status", "Status"], ["why", "What would block it"])}
+            rows={d.warned.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: b.blocker }] }))}
+            rowsPerPage={10}
+          />
+        </Stack>
+      ) : null}
 
       <Stack space="space.100">
         <Heading size="medium">Tests changed to pass, caught</Heading>

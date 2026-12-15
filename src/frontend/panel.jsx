@@ -9,6 +9,7 @@ const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-di
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
   if (result.failed || (!result.done && result.repo && !result.problems?.length)) return { appearance: "warning", title: "Could not check, so Done stays blocked", body: result.message };
+  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: "Done is allowed because a Jira admin set this project to warn only. Fix the points below, or press Check again after a fix. An admin can switch on blocking in Proof of Done settings." };
   if (result.overridden) return { appearance: "warning", title: "Done by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
   if (result.skipped) return { appearance: "success", title: "No code needed", body: result.message };
   if (result.done) return { appearance: "success", title: "Ready for Done", body: "Every linked pull request is merged, its checks passed and its tests were kept honest. Next: move it to Done." };

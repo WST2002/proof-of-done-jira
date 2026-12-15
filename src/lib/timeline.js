@@ -8,6 +8,7 @@ const SAYS = {
   suppressed: "hid an error or warning",
   skipped: "skipped or focused tests",
   "always-passes": "added an assertion that can never fail",
+  guarded: "put an existing check under a new if",
   weakened: "weakened an exact assertion",
   threshold: "lowered a coverage threshold",
   timeout: "raised a test timeout",

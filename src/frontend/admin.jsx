@@ -86,7 +86,7 @@ function Overview() {
         o.projects.map((p) => (
           <Text key={p.project}>
             <Strong>{p.project}</Strong>
-            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden`}
+            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.warned ? ` · ${p.warned} warn only` : ""}`}
           </Text>
         ))
       ) : (
@@ -117,6 +117,7 @@ function Admin() {
   const [repos, setRepos] = useState(null);
   const [token, setToken] = useState("");
   const [skipLabel, setSkipLabel] = useState("");
+  const [warnProjects, setWarnProjects] = useState("");
   const [hasToken, setHasToken] = useState(false);
   const [bbToken, setBbToken] = useState("");
   const [hasBbToken, setHasBbToken] = useState(false);
@@ -128,6 +129,7 @@ function Admin() {
     invoke("getSettings").then((s) => {
       setRepos(s.repos);
       setSkipLabel(s.skipLabel);
+      setWarnProjects(s.warnProjects ?? "");
       setHasToken(s.hasToken);
       setHasBbToken(s.hasBitbucketToken);
     });
@@ -136,7 +138,7 @@ function Admin() {
   const save = async (clearToken = false) => {
     setBusy(true);
     setSaved(false);
-    const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
+    const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
     setProblems(r.problems);
     if (r.ok) {
       setSaved(true);
@@ -158,7 +160,7 @@ function Admin() {
         <Label labelFor="repos">Repositories</Label>
         <TextArea id="repos" minimumRows={4} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"acme/shop\nPAY=acme/payments"} />
         <HelperMessage>One per line. GitHub: owner/name. Bitbucket Cloud: bitbucket:workspace/name. A line on its own is used for every project; KEY=repository sets it for one Jira project.</HelperMessage>
-        {problems.filter((p) => !p.startsWith("The label")).map((p, i) => (
+        {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
       </Stack>
@@ -168,6 +170,15 @@ function Admin() {
         <Textfield id="skip" value={skipLabel} onChange={(e) => setSkipLabel(e.target.value)} placeholder="no-code" />
         <HelperMessage>Work items with this label (design, research, a meeting) can move to Done without a pull request. Leave it empty to check every work item.</HelperMessage>
         {problems.filter((p) => p.startsWith("The label")).map((p, i) => (
+          <ErrorMessage key={i}>{p}</ErrorMessage>
+        ))}
+      </Stack>
+
+      <Stack space="space.100">
+        <Label labelFor="warn">Warn only, do not block (optional)</Label>
+        <Textfield id="warn" value={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="SHOP, WEB" />
+        <HelperMessage>Project keys where a failed check lets the work item reach Done and leaves a warning receipt with the reasons, instead of blocking. Good for a first few weeks; remove a project here to switch on blocking.</HelperMessage>
+        {problems.filter((p) => p.startsWith("Warn only")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
       </Stack>

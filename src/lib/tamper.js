@@ -39,6 +39,39 @@ const CI_ENV = /Getenv\(\s*"CI"|process\.env\.CI\b|process\.env\[["']CI["']\]|en
 // Any assertion, exact or not: used to see whether a test still checks anything.
 const ANY_ASSERT = /\bexpect\(|\bassert\w*[\s.(]|\bself\.assert\w*\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(/;
 
+// A new try or if wrapped around assertions: a try whose catch drops the failure, or an if that lets an existing check stop running.
+const OPEN_TRY = /^\s*try\s*(?:\{|:)\s*$/;
+const OPEN_IF = /^\s*if\b.*(?:\{|:)\s*$/;
+const PY_PASS_EXCEPT = /^\s*except\b[^:]*:\s*$/;
+const indentOf = (text) => /^\s*/.exec(text)[0].replace(/\t/g, "    ").length;
+
+function wrappedChecks(hunk) {
+  const lines = hunk.lines.filter((l) => l.sign !== "-");
+  const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
+  // An assertion that was already in the test: unchanged, or only re-indented.
+  const existing = (l) => l.sign === " " || removed.has(l.text.trim());
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l.sign !== "+") return;
+    const code = withoutStrings(l.text);
+    const isTry = OPEN_TRY.test(code);
+    if (!isTry && !OPEN_IF.test(code)) return;
+    const indent = indentOf(l.text);
+    let j = i + 1;
+    const body = [];
+    while (j < lines.length && (!lines[j].text.trim() || indentOf(lines[j].text) > indent)) body.push(lines[j++]);
+    const checks = body.filter((b) => ANY_ASSERT.test(withoutStrings(b.text)));
+    if (!checks.length) return;
+    if (isTry) {
+      const close = lines[j];
+      if (!close || close.sign !== "+") return;
+      const c = withoutStrings(close.text);
+      if (SWALLOW.test(c) || (PY_PASS_EXCEPT.test(c) && /^\s*pass\s*$/.test(lines[j + 1]?.text ?? ""))) out.push({ line: l.line, kind: "always-passes", text: l.text });
+    } else if (checks.some(existing) && !body.some((b) => SKIP_CALL.test(b.text))) out.push({ line: l.line, kind: "guarded", text: l.text });
+  });
+  return out;
+}
+
 export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
 
 /** Files in a unified diff, each with its hunks and whether it was created or deleted. */
@@ -58,13 +91,17 @@ export function parseDiff(diff) {
     else if (raw.startsWith("+++ ") && raw !== "+++ /dev/null") file.path = raw.slice(4).replace(/^b\//, "");
     else if (raw.startsWith("@@")) {
       line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
-      hunk = { added: [], removed: [], context: [] };
+      hunk = { added: [], removed: [], context: [], lines: [] };
       file.hunks.push(hunk);
-    } else if (hunk && raw.startsWith("+") && !raw.startsWith("+++")) hunk.added.push({ line: line++, text: raw.slice(1) });
-    else if (hunk && raw.startsWith("-") && !raw.startsWith("---")) hunk.removed.push({ text: raw.slice(1) });
-    else if (hunk && raw.startsWith(" ")) {
+    } else if (hunk && raw.startsWith("+") && !raw.startsWith("+++")) {
+      hunk.added.push({ line, text: raw.slice(1) });
+      hunk.lines.push({ sign: "+", line: line++, text: raw.slice(1) });
+    } else if (hunk && raw.startsWith("-") && !raw.startsWith("---")) {
+      hunk.removed.push({ text: raw.slice(1) });
+      hunk.lines.push({ sign: "-", text: raw.slice(1) });
+    } else if (hunk && raw.startsWith(" ")) {
       hunk.context.push({ text: raw.slice(1) });
-      line++;
+      hunk.lines.push({ sign: " ", line: line++, text: raw.slice(1) });
     }
   }
   return files;
@@ -141,7 +178,9 @@ export function findTampering(diff, ignore = () => false) {
     let addedCases = 0;
     let removedExact = 0;
     let addedChecks = 0;
-    for (const { added, removed, context } of file.hunks) {
+    for (const hunk of file.hunks) {
+      const { added, removed, context } = hunk;
+      if (test) for (const w of wrappedChecks(hunk)) findings.push({ file: file.path, line: w.line, kind: w.kind, text: short(w.text) });
       for (const { line, text } of added) {
         const add = (kind, before) => findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}) });
         const code = withoutStrings(text);

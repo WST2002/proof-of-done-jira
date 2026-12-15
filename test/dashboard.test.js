@@ -52,7 +52,7 @@ test("the dashboard counts ready, blocked, caught, overridden and unchecked work
     { key: "SHOP-6", summary: "Not opened yet", status: "To Do" },
   ];
   const d = summarize(issues);
-  assert.deepEqual(d.counts, { checked: 5, ready: 1, blocked: 2, caught: 2, overridden: 1, noCode: 1, unchecked: 1 });
+  assert.deepEqual(d.counts, { checked: 5, ready: 1, blocked: 2, caught: 2, overridden: 1, warned: 0, noCode: 1, unchecked: 1 });
   assert.deepEqual(d.blocked.map((b) => b.key), ["SHOP-2", "SHOP-3"]);
   assert.match(d.blocked[1].blocker, /not merged/);
   assert.deepEqual(d.caught.map((c) => c.key), ["SHOP-2", "SHOP-4"]);
@@ -106,4 +106,22 @@ test("the fix task is a sub-task when the project has one, otherwise a Task", ()
   assert.deepEqual(pickIssueType(types, { parentIsSubtask: true }), { id: "3", name: "Task", subtask: false });
   assert.deepEqual(pickIssueType(types.filter((t) => !t.subtask)), { id: "3", name: "Task", subtask: false });
   assert.equal(pickIssueType([]), null);
+});
+
+test("a work item let through by warn mode keeps its blocker and counts as warned, not ready", () => {
+  const warned = { ...weakened, done: true, warned: true };
+  const r = checkRecord(warned, at);
+  assert.equal(r.passed, true);
+  assert.equal(r.warned, true);
+  assert.match(r.blocker, /PR #2/);
+  assert.equal(checkRecord(honest, at).warned, false);
+  const d = summarize([
+    { key: "SHOP-1", summary: "Discount", status: "Done", record: checkRecord(honest, at) },
+    { key: "SHOP-9", summary: "Rounding", status: "Done", record: r },
+  ]);
+  assert.equal(d.counts.ready, 1);
+  assert.equal(d.counts.warned, 1);
+  assert.equal(d.counts.blocked, 0);
+  assert.deepEqual(d.warned.map((w) => w.key), ["SHOP-9"]);
+  assert.match(d.warned[0].blocker, /PR #2/);
 });
