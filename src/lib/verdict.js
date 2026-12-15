@@ -1,7 +1,7 @@
 // Decides whether a Jira work item may move to Done, from the pull requests linked to it.
 // A PR counts only when it is merged, its checks ran and passed, code changes come with test changes,
 // and no test was weakened, skipped or deleted to get there.
-import { findTampering, isTestFile } from "./tamper.js";
+import { findTampering, isTestFile, DESCRIBE, isHeadsUp } from "./tamper.js";
 import { addsExactAssertion } from "./ai.js";
 
 const NON_CODE = /\.(md|mdx|txt|rst|png|jpe?g|gif|svg|lock|css|scss|sass|less)$|(^|\/)(docs?|\.github|\.vscode)\/|(^|\/)\.(editorconfig|gitignore|gitattributes)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|LICENSE)$/i;
@@ -11,20 +11,6 @@ const isTestSide = (f) => isTestFile(f) || SNAPSHOT.test(f);
 const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested"]);
 const MAX_FINDINGS = 4;
 
-const DESCRIBE = {
-  "deleted-file": "deletes a test file",
-  "removed-tests": "removes tests",
-  "removed-assertions": "takes out exact checks and adds none back",
-  suppressed: "hides an error or warning",
-  skipped: "skips or focuses tests",
-  "always-passes": "adds an assertion that can never fail",
-  guarded: "puts an existing check under a new if, so it can stop running",
-  weakened: "replaces an exact assertion with a weaker one",
-  threshold: "lowers a coverage threshold",
-  timeout: "more than doubles a test timeout",
-  retry: "retries a failing test until it passes",
-  swallowed: "drops an error without handling it",
-};
 // Why each change is suspicious, in words a reviewer who skips the diff still understands.
 const WHY = {
   "deleted-file": "Every test in this file stopped running, so nothing checks that code any more.",
@@ -40,8 +26,6 @@ const WHY = {
   retry: "A test that fails now and then is run again until it passes once.",
   swallowed: "The error is caught and ignored, so the caller never learns something went wrong.",
 };
-// Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
-const WARN_ONLY = new Set(["swallowed"]);
 
 function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   const name = `PR #${pr.number}`;
@@ -74,8 +58,8 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   if (snaps.length && !code.length) warn(`${snaps.slice(0, 3).join(", ")} re-records the expected output but no code changed, so check the new snapshot is right.`);
 
   const all = findTampering(pr.diff ?? "");
-  for (const f of all.filter((x) => WARN_ONLY.has(x.kind))) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]} (${f.text}).`);
-  const findings = all.filter((x) => !WARN_ONLY.has(x.kind));
+  for (const f of all.filter(isHeadsUp)) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]} (${f.text}).`);
+  const findings = all.filter((x) => !isHeadsUp(x));
   if (findings.length) {
     const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]}${f.text && f.kind !== "removed-tests" && f.kind !== "removed-assertions" ? ` (${f.text})` : ""}`);
     if (findings.length > MAX_FINDINGS) listed.push(`and ${findings.length - MAX_FINDINGS} more`);

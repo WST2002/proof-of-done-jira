@@ -39,6 +39,10 @@ const CI_ENV = /Getenv\(\s*"CI"|process\.env\.CI\b|process\.env\[["']CI["']\]|en
 // Any assertion, exact or not: used to see whether a test still checks anything.
 const ANY_ASSERT = /\bexpect\(|\bassert\w*[\s.(]|\bself\.assert\w*\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(/;
 
+// A mock or stub put in place of real code. Added to an existing test with no new check, the old assertion may now
+// be checking the mock. Only calls that create a mock: an HTTP client's .patch() is not one.
+const MOCK = /\b(?:jest|vi)\.(?:mock|doMock|spyOn)\(|\bsinon\.(?:stub|replace|fake)\b|@(?:mock\.)?patch(?:\.object)?\(|\b(?:mock|mocker|unittest\.mock)\.patch(?:\.object)?\(|\bMockito\.(?:mock|spy)\(|\bwhen\(.*\)\.thenReturn\(|\.mock(?:ReturnValue|ResolvedValue|Implementation)(?:Once)?\(/;
+
 // A new try or if wrapped around assertions: a try whose catch drops the failure, or an if that lets an existing check stop running.
 const OPEN_TRY = /^\s*try\s*(?:\{|:)\s*$/;
 const OPEN_IF = /^\s*if\b.*(?:\{|:)\s*$/;
@@ -71,6 +75,27 @@ function wrappedChecks(hunk) {
   });
   return out;
 }
+
+// What each kind of finding does, in plain words; shared by Jira, the timeline and the Bitbucket merge check.
+export const DESCRIBE = {
+  "deleted-file": "deletes a test file",
+  "removed-tests": "removes tests",
+  "removed-assertions": "takes out exact checks and adds none back",
+  suppressed: "hides an error or warning",
+  skipped: "skips or focuses tests",
+  "always-passes": "adds an assertion that can never fail",
+  "mock-swap": "adds a mock to an existing test but no new check, so an old assertion may now be checking the mock",
+  guarded: "puts an existing check under a new if, so it can stop running",
+  weakened: "replaces an exact assertion with a weaker one",
+  threshold: "lowers a coverage threshold",
+  timeout: "more than doubles a test timeout",
+  retry: "retries a failing test until it passes",
+  swallowed: "drops an error without handling it",
+};
+// Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
+// A new mock with no new check is often honest too (a slow network call taken out), so it is shown, never blocking.
+const HEADS_UP = new Set(["swallowed", "mock-swap"]);
+export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
 
 export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
 
@@ -212,6 +237,12 @@ export function findTampering(diff, ignore = () => false) {
         removedExact += removed.filter((r) => STRONG.test(withoutStrings(r.text))).length;
         addedChecks += added.filter((a) => ANY_ASSERT.test(withoutStrings(a.text))).length;
       }
+    }
+    // A mock added to an existing test file while no check and no test was added: worth a look.
+    if (test && !file.created && addedChecks === 0 && addedCases === 0) {
+      const gone = new Set(file.hunks.flatMap((h) => h.removed.map((r) => r.text.trim())));
+      const mock = file.hunks.flatMap((h) => h.added).find((a) => MOCK.test(withoutStrings(a.text)) && !gone.has(a.text.trim()));
+      if (mock) findings.push({ file: file.path, line: mock.line, kind: "mock-swap", text: short(mock.text) });
     }
     if (removedCases > addedCases) findings.push({ file: file.path, line: null, kind: "removed-tests", text: String(removedCases - addedCases) });
     // Exact checks taken out and nothing put back: the tests still run but no longer check anything.
