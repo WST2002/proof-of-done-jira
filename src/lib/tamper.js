@@ -72,6 +72,25 @@ function wrappedChecks(hunk) {
   return out;
 }
 
+// What each kind of finding does, in plain words; shared by Jira, the timeline and the Bitbucket merge check.
+export const DESCRIBE = {
+  "deleted-file": "deletes a test file",
+  "removed-tests": "removes tests",
+  "removed-assertions": "takes out exact checks and adds none back",
+  suppressed: "hides an error or warning",
+  skipped: "skips or focuses tests",
+  "always-passes": "adds an assertion that can never fail",
+  guarded: "puts an existing check under a new if, so it can stop running",
+  weakened: "replaces an exact assertion with a weaker one",
+  threshold: "lowers a coverage threshold",
+  timeout: "more than doubles a test timeout",
+  retry: "retries a failing test until it passes",
+  swallowed: "drops an error without handling it",
+};
+// Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
+const HEADS_UP = new Set(["swallowed"]);
+export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
+
 export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
 
 /** Files in a unified diff, each with its hunks and whether it was created or deleted. */
