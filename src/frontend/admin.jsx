@@ -118,6 +118,7 @@ function Admin() {
   const [token, setToken] = useState("");
   const [skipLabel, setSkipLabel] = useState("");
   const [warnProjects, setWarnProjects] = useState("");
+  const [reviewProjects, setReviewProjects] = useState("");
   const [hasToken, setHasToken] = useState(false);
   const [bbToken, setBbToken] = useState("");
   const [hasBbToken, setHasBbToken] = useState(false);
@@ -130,6 +131,7 @@ function Admin() {
       setRepos(s.repos);
       setSkipLabel(s.skipLabel);
       setWarnProjects(s.warnProjects ?? "");
+      setReviewProjects(s.reviewProjects ?? "");
       setHasToken(s.hasToken);
       setHasBbToken(s.hasBitbucketToken);
     });
@@ -138,7 +140,7 @@ function Admin() {
   const save = async (clearToken = false) => {
     setBusy(true);
     setSaved(false);
-    const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
+    const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, reviewProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
     setProblems(r.problems);
     if (r.ok) {
       setSaved(true);
@@ -160,7 +162,7 @@ function Admin() {
         <Label labelFor="repos">Repositories</Label>
         <TextArea id="repos" minimumRows={4} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"acme/shop\nPAY=acme/payments"} />
         <HelperMessage>One per line. GitHub: owner/name. Bitbucket Cloud: bitbucket:workspace/name. A line on its own is used for every project; KEY=repository sets it for one Jira project.</HelperMessage>
-        {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only")).map((p, i) => (
+        {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only") && !p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
       </Stack>
@@ -179,6 +181,15 @@ function Admin() {
         <Textfield id="warn" value={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="SHOP, WEB" />
         <HelperMessage>Project keys where a failed check lets the work item reach Done and leaves a warning receipt with the reasons, instead of blocking. Good for a first few weeks; remove a project here to switch on blocking.</HelperMessage>
         {problems.filter((p) => p.startsWith("Warn only")).map((p, i) => (
+          <ErrorMessage key={i}>{p}</ErrorMessage>
+        ))}
+      </Stack>
+
+      <Stack space="space.100">
+        <Label labelFor="review">Review required when tests change (optional)</Label>
+        <Textfield id="review" value={reviewProjects} onChange={(e) => setReviewProjects(e.target.value)} placeholder="SHOP, WEB" />
+        <HelperMessage>Project keys where a pull request that changes a test needs an approval from someone other than its author before the work item can move to Done. The receipt names who approved it.</HelperMessage>
+        {problems.filter((p) => p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
       </Stack>

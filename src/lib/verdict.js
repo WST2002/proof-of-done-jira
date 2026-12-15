@@ -5,6 +5,9 @@ import { findTampering, isTestFile } from "./tamper.js";
 import { addsExactAssertion } from "./ai.js";
 
 const NON_CODE = /\.(md|mdx|txt|rst|png|jpe?g|gif|svg|lock|css|scss|sass|less)$|(^|\/)(docs?|\.github|\.vscode)\/|(^|\/)\.(editorconfig|gitignore|gitattributes)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|LICENSE)$/i;
+// Recorded expected output (Jest/Vitest .snap files): part of the tests, not code that needs a test.
+const SNAPSHOT = /\.snap$|(^|\/)__snapshots__\//;
+const isTestSide = (f) => isTestFile(f) || SNAPSHOT.test(f);
 const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested"]);
 const MAX_FINDINGS = 4;
 
@@ -40,7 +43,7 @@ const WHY = {
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 const WARN_ONLY = new Set(["swallowed"]);
 
-function prProblems(pr, warnings) {
+function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   const name = `PR #${pr.number}`;
   const out = [];
   const add = (kind, text) => out.push({ kind, pr: pr.number, url: pr.url, text: `${name}: ${text}` });
@@ -56,10 +59,19 @@ function prProblems(pr, warnings) {
   else if (running.length) add("check-pending", `check ${running.map((c) => `"${c.name}"`).join(", ")} is still running.`);
   else if (!ran.length) add("no-checks", "no test run is attached (no CI check ran).");
 
-  const code = pr.files.filter((f) => !NON_CODE.test(f) && !isTestFile(f));
-  if (code.length && !pr.files.some(isTestFile)) add("no-test-change", `changes code (${code.slice(0, 3).join(", ")}) but no test.`);
+  const code = pr.files.filter((f) => !NON_CODE.test(f) && !isTestSide(f));
+  if (code.length && !pr.files.some(isTestSide)) add("no-test-change", `changes code (${code.slice(0, 3).join(", ")}) but no test.`);
   // Work whose commits credit an AI agent must prove itself with at least one new exact assertion, not just touched test files.
   if (pr.ai && code.length && !addsExactAssertion(pr.diff ?? "")) add("ai-no-assertion", `its commits credit ${pr.ai} and it adds no new exact assertion to a test.`);
+
+  // Approvals that could not be read count as none, so this rule fails closed. A re-recorded snapshot is a test change too.
+  const tests = pr.files.filter(isTestSide);
+  if (reviewRequired && tests.length && !(pr.approvedBy ?? []).length)
+    add("no-review", `changes tests (${tests.slice(0, 3).join(", ")}) and nobody but its author has approved it. This project needs a review when tests change.`);
+
+  // Snapshots re-recorded while no code changed: the expected output moved, and nothing in the code says why.
+  const snaps = pr.files.filter((f) => SNAPSHOT.test(f));
+  if (snaps.length && !code.length) warn(`${snaps.slice(0, 3).join(", ")} re-records the expected output but no code changed, so check the new snapshot is right.`);
 
   const all = findTampering(pr.diff ?? "");
   for (const f of all.filter((x) => WARN_ONLY.has(x.kind))) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${DESCRIBE[f.kind]} (${f.text}).`);
@@ -75,10 +87,10 @@ function prProblems(pr, warnings) {
 }
 
 /** prs: [{ number, url, merged, files: [path], diff, checks: [{ name, status, conclusion }] }] */
-export function verdict(prs, { skipLabel = "no-code" } = {}) {
+export function verdict(prs, { skipLabel = "no-code", reviewRequired = false } = {}) {
   const warnings = [];
   const problems = prs.length
-    ? prs.flatMap((pr) => prProblems(pr, warnings))
+    ? prs.flatMap((pr) => prProblems(pr, warnings, { reviewRequired }))
     : [{ kind: "no-pr", text: "No pull request mentions this work item. Put the key in the PR title or branch name." }];
   const heads = warnings.length ? ["Heads-up (not blocking):", ...warnings.map((w) => `• ${w.text}`)] : [];
   const message = problems.length

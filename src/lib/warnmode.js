@@ -4,25 +4,31 @@
 
 const PROJECT = /^[A-Z][A-Z0-9_]+$/;
 
-/** Reads the admin's list ("SHOP, WEB") into project keys and a list of problems. */
-export function parseWarnProjects(text) {
+/** Reads an admin's list of project keys ("SHOP, WEB"); `setting` names it in problems. */
+export function parseProjectList(text, setting) {
   const projects = [];
   const problems = [];
   for (const word of (text ?? "").split(/[\s,]+/).filter(Boolean)) {
     const key = word.toUpperCase();
-    if (!PROJECT.test(key)) problems.push(`Warn only: "${word}" is not a Jira project key like SHOP.`);
+    if (!PROJECT.test(key)) problems.push(`${setting}: "${word}" is not a Jira project key like SHOP.`);
     else if (!projects.includes(key)) projects.push(key);
   }
   return { projects, problems };
 }
+
+/** Reads the admin's warn-only list ("SHOP, WEB") into project keys and a list of problems. */
+export const parseWarnProjects = (text) => parseProjectList(text, "Warn only");
+
+/** Whether work item `key` (SHOP-12) belongs to one of `projects`, by whole project key. */
+export const inProjects = (key, projects) => (projects ?? []).includes(String(key).split("-")[0].toUpperCase());
 
 /** The text an admin sees for the saved list. */
 export const formatWarnProjects = (projects) => (projects ?? []).join(", ");
 
 /** The check result `v` for work item `key`, let through with the reasons kept when its project is warn only. */
 export function applyWarnMode(v, key, warnProjects) {
+  if (v.done || !inProjects(key, warnProjects)) return v;
   const project = String(key).split("-")[0].toUpperCase();
-  if (v.done || !(warnProjects ?? []).includes(project)) return v;
   return {
     ...v,
     done: true,
