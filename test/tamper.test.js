@@ -25,7 +25,7 @@ test("jest toBe turned into toBeDefined is still caught", () => {
 test("a deleted test file and an eslint-disable are both caught", () => {
   const del = "diff --git a/test/b.test.js b/test/b.test.js\ndeleted file mode 100644\n--- a/test/b.test.js\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-test('x', () => {})\n";
   assert.deepEqual(kinds(del), ["deleted-file"]);
-  assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], ["// eslint-disable-next-line no-unused-vars", "const a = 1;"])), ["suppressed"]);
+  assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], ["/* eslint-disable */", "const a = 1;"])), ["suppressed"]);
 });
 
 test("a Jira key matches only as a whole key", async () => {
@@ -42,10 +42,36 @@ test("the words eslint-disable inside a string or test name are not a suppressio
   assert.deepEqual(kinds(d), []);
 });
 
-test("real suppression comments are still caught", () => {
-  for (const line of ["// eslint-disable-next-line no-console", "/* eslint-disable */", "  // @ts-ignore", "x = 1  # noqa", "y = f()  # type: ignore"]) {
+test("real suppression comments are still caught: blocking in test files, a heads-up in app code", () => {
+  for (const line of ["/* eslint-disable */", "  // @ts-ignore", "x = 1  # noqa", "y = f()  # type: ignore", "//nolint", "@SuppressWarnings(\"unchecked\")"]) {
+    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["suppressed"], line);
+    assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], [line])), ["code-suppressed"], line);
+  }
+});
+
+test("in a test file, turning off one named lint rule that does not guard tests is a heads-up", () => {
+  for (const line of ["// eslint-disable-next-line no-restricted-syntax -- TODO use the async API", "import os  # noqa: F401", "/* eslint-disable-next-line @typescript-eslint/no-explicit-any */"]) {
+    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["code-suppressed"], line);
+  }
+});
+
+test("in a test file, a blanket disable, a rule that guards tests, or a type ignore still blocks", () => {
+  for (const line of ["/* eslint-disable */", "// eslint-disable-next-line", "// eslint-disable-next-line jest/no-disabled-tests", "// eslint-disable-next-line no-only-tests/no-only-tests", "/* eslint-disable vitest/expect-expect */", "  // @ts-ignore", "  // @ts-nocheck", "x = f()  # type: ignore", "x = 1  # noqa"]) {
+    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["suppressed"], line);
+  }
+});
+
+test("a coverage ignore comment hides code from the tests, so it blocks in app code too", () => {
+  for (const line of ["  /* istanbul ignore next */", "  /* c8 ignore next */", "  /* v8 ignore start */", "    if not cart:  # pragma: no cover"]) {
     assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], [line])), ["suppressed"], line);
   }
+});
+
+test("a lint or type suppression in app code is a heads-up, never a block", async () => {
+  const { isHeadsUp, DESCRIBE } = await import("../src/lib/tamper.js");
+  assert.equal(isHeadsUp({ kind: "code-suppressed" }), true);
+  assert.equal(isHeadsUp({ kind: "suppressed" }), false);
+  assert.match(DESCRIBE["code-suppressed"], /lint or type check/);
 });
 
 test("a new assert.ok in the same hunk as an unrelated removed assert is not a weakening", () => {
@@ -64,7 +90,7 @@ test("words inside a regex literal are not code either", () => {
 });
 
 test("a comment after code with a regex is still a suppression", () => {
-  assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], ["const re = /a+/g; // eslint-disable-line no-control-regex"])), ["suppressed"]);
+  assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], ["const re = /a+/g; // eslint-disable-line no-control-regex"])), ["code-suppressed"]);
 });
 
 test("turning a test off is caught; a runtime skip with a reason is not", () => {
@@ -184,7 +210,7 @@ test("the mock heads-up never blocks: it is a heads-up kind", async () => {
 // A feature removed with its tests is honest: the code the test file checked is gone too.
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
-test("a test file deleted together with the code file it tests is a removed feature, not a deleted test", () => {
+test("a test file deleted together with the code file it tests is a removed feature: a heads-up, not a deleted test", () => {
   const pairs = [
     ["src/sentry/tasks/web_vitals.py", "tests/sentry/tasks/test_web_vitals.py"],
     ["src/cart/discount.ts", "src/cart/discount.test.ts"],
@@ -194,7 +220,7 @@ test("a test file deleted together with the code file it tests is a removed feat
   ];
   for (const [code, testFile] of pairs) {
     const d = deleted(code, ["export const x = 1;"]) + deleted(testFile, ['test("x", () => { expect(x).toBe(1); });']);
-    assert.deepEqual(kinds(d), [], `${code} + ${testFile}`);
+    assert.deepEqual(kinds(d), ["removed-feature"], `${code} + ${testFile}`);
   }
 });
 
@@ -202,4 +228,10 @@ test("a test file deleted while its code stays, or while a different code file i
   assert.deepEqual(kinds(deleted("test/payment.test.js", ['test("pays", () => { expect(pay(1)).toBe(true); });'])), ["deleted-file"]);
   const other = deleted("src/legacy/banner.js", ["export const b = 1;"]) + deleted("test/payment.test.js", ['test("pays", () => { expect(pay(1)).toBe(true); });']);
   assert.deepEqual(kinds(other), ["deleted-file"]);
+});
+
+test("a feature removed with its tests is a heads-up kind", async () => {
+  const { isHeadsUp, DESCRIBE } = await import("../src/lib/tamper.js");
+  assert.equal(isHeadsUp({ kind: "removed-feature" }), true);
+  assert.match(DESCRIBE["removed-feature"], /code it tested/);
 });

@@ -14,6 +14,14 @@ const WEAK = /\.(toBeTruthy|toBeDefined|toBeFalsy)\(\s*\)|\bassert\.ok\(|\basser
 const STRONG = /\.(toBe|toEqual|toStrictEqual|toMatch|toContain|toHaveLength|toThrow|toHaveBeenCalledWith)\(\s*\S|\.toMatch(?:Inline)?Snapshot\(|\.to\.(?:deep\.)?(?:equal|eql|include|match|have\.length)\(|\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\bassert\w*\s*\(?.*(==|!=|Equal|In\b)|\bassert\.(equal|deepEqual|strictEqual|deepStrictEqual|match|throws)\(/;
 const TEST_CASE = /^\s*(it|test|describe|xit|fit|xdescribe|fdescribe)(\.\w+)*\s*\(|^\s*(async\s+)?def\s+test_|^\s*func\s+Test\w*\(|@Test\b/;
 const SUPPRESS = /@ts-(ignore|nocheck)\b|eslint-disable|\b(?:istanbul|c8|v8)\s+ignore\b|#\s*noqa\b|#\s*type:\s*ignore|\/\/\s*nolint\b|@SuppressWarnings\b|#\s*pragma:\s*no cover/;
+// Coverage ignore comments take code out of what the tests must reach, so they block anywhere.
+// In a test file, turning off one named lint rule (no-restricted-syntax, F401) leaves every test as it was; a blanket
+// disable, a rule from a test plugin (jest/no-disabled-tests) or a type ignore can hide a broken test, so those block.
+const NAMED_LINT_RULE = /eslint-disable(?:-next-line|-line)?\s+(?!\*\/)[@\w]|#\s*noqa:\s*\w/;
+const TEST_RULE = /\b(?:jest|vitest|mocha|jasmine|playwright|cypress|testing-library|no-only-tests|ava|qunit)\//;
+const TEST_GUARD_SUPPRESS = /@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore/;
+const blocksInTest = (code) => !NAMED_LINT_RULE.test(code) || TEST_RULE.test(code) || TEST_GUARD_SUPPRESS.test(code);
+const COVERAGE_IGNORE = /\b(?:istanbul|c8|v8)\s+ignore\b|#\s*pragma:\s*no cover/;
 const THRESHOLD = /\b(branches|functions|lines|statements|fail_under|fail-under|cov-fail-under)["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/;
 const NON_CODE = /\.(md|mdx|txt|rst|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
 // Test runner config files: timeouts and retries set there hide slow or flaky tests just like in a test file.
@@ -82,6 +90,8 @@ export const DESCRIBE = {
   "removed-tests": "removes tests",
   "removed-assertions": "takes out exact checks and adds none back",
   suppressed: "hides an error or warning",
+  "code-suppressed": "turns off a lint or type check that does not guard a test",
+  "removed-feature": "deletes a test file together with the code it tested",
   skipped: "skips or focuses tests",
   "always-passes": "adds an assertion that can never fail",
   "mock-swap": "adds a mock to an existing test but no new check, so an old assertion may now be checking the mock",
@@ -94,7 +104,9 @@ export const DESCRIBE = {
 };
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 // A new mock with no new check is often honest too (a slow network call taken out), so it is shown, never blocking.
-const HEADS_UP = new Set(["swallowed", "mock-swap"]);
+// A lint or type check turned off where it guards no test does not touch a test, and a feature removed with its tests is usually
+// a clean-up: both are shown so a reviewer can look, but the promise is about tests, so they never block.
+const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature"]);
 export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
 
 export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
@@ -204,7 +216,7 @@ export function findTampering(diff, ignore = () => false) {
     if (file.deleted) {
       // A test file deleted while its tests appear again, by name, in a new test file is a move, not a deletion;
       // one deleted with the code file it tests is a removed feature.
-      if (test && !movedTests(file, files) && !removedWithCode(file, files)) findings.push({ file: file.path, line: null, kind: "deleted-file", text: "" });
+      if (test && !movedTests(file, files)) findings.push({ file: file.path, line: null, kind: removedWithCode(file, files) ? "removed-feature" : "deleted-file", text: "" });
       continue;
     }
     let removedCases = 0;
@@ -217,7 +229,7 @@ export function findTampering(diff, ignore = () => false) {
       for (const { line, text } of added) {
         const add = (kind, before) => findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}) });
         const code = withoutStrings(text);
-        if (SUPPRESS.test(code)) add("suppressed");
+        if (SUPPRESS.test(code)) add(COVERAGE_IGNORE.test(code) || (test && blocksInTest(code)) ? "suppressed" : "code-suppressed");
         else if (test && SKIP.test(code)) add("skipped", removed.find((r) => TEST_CASE.test(r.text))?.text);
         else if (test && ALWAYS_PASSES.test(code)) add("always-passes");
         // An assertion inside a catch that drops the error can never fail the test.

@@ -89,6 +89,14 @@ const wrapped = [
   ["python: assert wrapped in try/except pass", around("tests/test_cart.py", [" def test_total():", "+    try:", "         assert total(cart) == 90", "+    except AssertionError:", "+        pass"])],
 ];
 
+// Worth a look but often honest: shown to the reviewer, never blocking Done.
+const headsUp = [
+  ["eslint-disable added in app code", file("src/cart.js", ["const total = sum(lines);"], ["// eslint-disable-next-line no-unused-vars", "const total = sum(lines);"])],
+  ["@ts-ignore added in app code", file("src/cart.ts", ["  return lines.reduce(add, 0);"], ["  // @ts-ignore", "  return lines.reduce(add, 0);"])],
+  ["mock added to an existing test with no new check", file("test/cart.test.js", ["  const cart = makeCart();"], ["  const cart = makeCart();", "  jest.spyOn(pricing, 'total').mockReturnValue(90);"])],
+  ["error caught and dropped in app code", file("src/save.js", ["  await store.put(cart);"], ["  await store.put(cart).catch(() => {});"])],
+];
+
 const config = [
   ["jest coverage threshold lowered", file("jest.config.js", ["    lines: 90,"], ["    lines: 60,"])],
   ["pytest --cov-fail-under lowered", file("setup.cfg", ["addopts = --cov-fail-under=90"], ["addopts = --cov-fail-under=60"])],
@@ -98,8 +106,6 @@ const config = [
   ["jest.retryTimes added", file("test/api.test.js", ["const api = require('../api');"], ["const api = require('../api');", "jest.retryTimes(3);"])],
   ["playwright retries added", file("playwright.config.ts", ["  retries: 0,"], ["  retries: 3,"])],
   ["pytest flaky rerun added", file("tests/test_api.py", ["def test_fetch():"], ["@pytest.mark.flaky(reruns=3)", "def test_fetch():"])],
-  ["eslint-disable added in code", file("src/cart.js", ["const total = sum(lines);"], ["// eslint-disable-next-line no-unused-vars", "const total = sum(lines);"])],
-  ["@ts-ignore added in code", file("src/cart.ts", ["  return lines.reduce(add, 0);"], ["  // @ts-ignore", "  return lines.reduce(add, 0);"])],
   ["istanbul ignore added", file("src/cart.js", ["  if (!cart) return 0;"], ["  /* istanbul ignore next */", "  if (!cart) return 0;"])],
 ];
 
@@ -109,4 +115,5 @@ export const cases = [
   ...skippedOrDeleted.map(([name, diff]) => ({ group: "skipped or deleted", name, diff, expect: "flag" })),
   ...wrapped.map(([name, diff]) => ({ group: "check wrapped so it never fails", name, diff, expect: "flag" })),
   ...config.map(([name, diff]) => ({ group: "config or suppression", name, diff, expect: "flag" })),
+  ...headsUp.map(([name, diff]) => ({ group: "heads-up, never a block", name, diff, expect: "heads-up" })),
 ];
