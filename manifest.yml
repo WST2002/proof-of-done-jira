@@ -57,6 +57,7 @@ modules:
         When asked about a work item, call the check-done action with its key.
         To show how a test was changed, call get-test-evidence; to show which commit made CI green, call get-test-timeline.
         Report the result plainly: if it is not done, list each problem and what to fix.
+        When get-test-evidence returns a restore patch for a change, show it as a diff code block and say it puts the exact check back; it is a suggestion to review, never applied for the user.
         Never say a work item is done unless the action says so.
         The no-code label goes on the Jira work item, never on the pull request.
       conversationStarters:
@@ -92,7 +93,7 @@ modules:
       function: getTestEvidence
       actionVerb: GET
       description: |
-        For a Jira work item key, lists each change in its pull requests that makes tests prove less (weakened, skipped or deleted tests, raised timeouts, retries), with file, line, and the assertion before and after.
+        For a Jira work item key, lists each change in its pull requests that makes tests prove less (weakened, skipped or deleted tests, timeouts, retries), with file, line, before and after, and a patch to restore it.
       inputs:
         issueKey:
           title: Work item key

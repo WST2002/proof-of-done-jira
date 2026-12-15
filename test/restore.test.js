@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findTampering } from "../src/lib/tamper.js";
+import { verdict } from "../src/lib/verdict.js";
+import { fixTask } from "../src/lib/fixtask.js";
+
+// The test file as it is after the pull request, and the diff that weakened it.
+const after = ["import { total } from '../src/cart.js';", "", "test('applies the discount', () => {", "  const cart = makeCart();", "  expect(total(cart)).toBeDefined();", "});", ""].join("\n");
+const weakening = [
+  "diff --git a/test/cart.test.js b/test/cart.test.js",
+  "--- a/test/cart.test.js",
+  "+++ b/test/cart.test.js",
+  "@@ -3,4 +3,4 @@",
+  " test('applies the discount', () => {",
+  "   const cart = makeCart();",
+  "-  expect(total(cart)).toBe(90);",
+  "+  expect(total(cart)).toBeDefined();",
+  " });",
+  "",
+].join("\n");
+
+// Applies a patch with git to a real file and returns the file afterwards.
+function apply(patch, path, content) {
+  const dir = mkdtempSync(join(tmpdir(), "pod-restore-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["-c", "core.autocrlf=false", "config", "core.autocrlf", "false"], { cwd: dir });
+  const file = join(dir, ...path.split("/"));
+  execFileSync("node", ["-e", `require("fs").mkdirSync(${JSON.stringify(join(file, ".."))}, { recursive: true })`]);
+  writeFileSync(file, content);
+  writeFileSync(join(dir, "fix.patch"), patch);
+  execFileSync("git", ["apply", "fix.patch"], { cwd: dir });
+  return readFileSync(file, "utf8");
+}
+
+test("a weakened assertion comes with a patch that puts the exact check back, and git applies it", () => {
+  const [f] = findTampering(weakening);
+  assert.equal(f.kind, "weakened");
+  assert.match(f.restore, /^--- a\/test\/cart\.test\.js\n\+\+\+ b\/test\/cart\.test\.js\n@@ /);
+  assert.match(f.restore, /\n-  expect\(total\(cart\)\)\.toBeDefined\(\);\n\+  expect\(total\(cart\)\)\.toBe\(90\);\n/);
+  assert.equal(apply(f.restore, "test/cart.test.js", after), after.replace("toBeDefined()", "toBe(90)"));
+});
+
+test("a skipped test comes with a patch that turns it back on", () => {
+  const d = "diff --git a/test/pay.test.js b/test/pay.test.js\n--- a/test/pay.test.js\n+++ b/test/pay.test.js\n@@ -1,3 +1,3 @@\n-test('pays', () => {\n+test.skip('pays', () => {\n   expect(pay(10)).toBe(true);\n });\n";
+  const [f] = findTampering(d);
+  assert.equal(f.kind, "skipped");
+  const now = "test.skip('pays', () => {\n  expect(pay(10)).toBe(true);\n});\n";
+  assert.equal(apply(f.restore, "test/pay.test.js", now), now.replace("test.skip(", "test("));
+});
+
+test("a long line is restored in full, not shortened like the evidence text", () => {
+  const long = `  expect(invoice).toEqual({ id: 7, lines: [{ sku: "A-1", qty: 2, price: 1999 }], currency: "EUR", locale: "de-DE", total: "39,98 €" });`;
+  const d = `diff --git a/test/inv.test.js b/test/inv.test.js\n--- a/test/inv.test.js\n+++ b/test/inv.test.js\n@@ -1,1 +1,1 @@\n-${long}\n+  expect(invoice).toBeTruthy();\n`;
+  const [f] = findTampering(d);
+  assert.equal(f.kind, "weakened");
+  assert.ok(f.before.length < long.length);
+  assert.ok(f.restore.includes(`+${long}\n`));
+});
+
+test("findings with nothing exact to put back carry no patch", () => {
+  const removed = "diff --git a/test/a.test.js b/test/a.test.js\n--- a/test/a.test.js\n+++ b/test/a.test.js\n@@ -1,2 +1,1 @@\n test('a', () => {\n-  expect(a()).toBe(1);\n";
+  for (const f of findTampering(removed)) assert.equal(f.restore, undefined);
+});
+
+test("the patch reaches the panel evidence and the fix task as a diff code block", () => {
+  const pr = { number: 12, url: "https://github.com/acme/shop/pull/12", merged: true, files: ["src/cart.js", "test/cart.test.js"], diff: weakening, checks: [{ name: "test", status: "completed", conclusion: "success" }] };
+  const v = verdict([pr]);
+  const [e] = v.problems.find((p) => p.kind === "tampering").evidence;
+  assert.match(e.restore, /\+  expect\(total\(cart\)\)\.toBe\(90\);/);
+  const { description } = fixTask("SHOP-4", v);
+  const block = description.content.find((n) => n.type === "codeBlock");
+  assert.equal(block.attrs.language, "diff");
+  assert.equal(block.content[0].text, e.restore);
+});

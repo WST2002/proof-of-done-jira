@@ -86,7 +86,8 @@ Some changes are shown as a heads-up, not a block, because they are often delibe
 - **A Proof of Done box on every work item:** the same check before anyone tries Done, with each pull request, its CI checks, every problem found and a **Check again** button.
 - **Done is hidden while the last check failed** (optional workflow condition), and checked again at the moment someone moves the work item.
 - **Test timeline:** every commit of the pull request with its CI result, marking the commit where CI turned green after the tests were changed.
-- **Create a task to fix this:** one click turns a block into a sub-task (or linked Task) with the file, line, before and after, and the pull request link written in. No duplicates.
+- **Restore this check:** every weakened or skipped test comes with a small patch that puts the exact line back (`git apply` ready), in the panel, in Rovo and in the fix task. It is a suggestion to review: the app never changes your code.
+- **Create a task to fix this:** one click turns a block into a sub-task (or linked Task) with the file, line, before and after, the restore patch, and the pull request link written in. No duplicates.
 - **Proof of Done dashboard** in every project for team leads: ready, blocked now, tests changed to pass, overrides, with the reason for each, and which checks get overridden most (a noisy check, or work pushed through under pressure).
 - **Audit receipt** on Done: the merged pull requests, the commit checked, the CI runs, who approved each pull request and the rules version.
 - **Override with a reason** for the rare wrong block, kept on the work item.
