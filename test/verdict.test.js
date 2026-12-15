@@ -139,3 +139,25 @@ test("a style-only change needs no test", () => {
   const v = verdict([{ ...goodPr, files: ["src/cart.css", "src/theme.scss"], diff: diff("src/cart.css", ["  color: #333;"], ["  color: #111;"]) }]);
   assert.equal(v.done, true);
 });
+
+const snap = "src/__snapshots__/Cart.test.jsx.snap";
+const snapDiff = diff(snap, ["exports[`cart total 1`] = `\"10\"`;"], ["exports[`cart total 1`] = `\"9\"`;"]);
+
+test("a pull request that only re-records snapshots gets a heads-up, not a block", () => {
+  const v = verdict([{ ...goodPr, files: [snap], diff: snapDiff }]);
+  assert.equal(v.done, true);
+  assert.equal(v.warnings.length, 1);
+  assert.match(v.warnings[0].text, /Cart\.test\.jsx\.snap/);
+  assert.match(v.warnings[0].text, /no code changed/);
+});
+
+test("a code change that comes with its updated snapshot counts as a test change, with no heads-up", () => {
+  const v = verdict([{ ...goodPr, files: ["src/Cart.jsx", snap], diff: diff("src/Cart.jsx", ["<b>{t}</b>"], ["<b>{t * 0.9}</b>"]) + snapDiff }]);
+  assert.equal(v.done, true);
+  assert.deepEqual(v.warnings, []);
+});
+
+test("a snapshot file is never read as code that needs a test", () => {
+  const v = verdict([{ ...goodPr, files: ["tests/__snapshots__/api.snap"], diff: diff("tests/__snapshots__/api.snap", ["a"], ["b"]) }]);
+  assert.ok(!kinds(v).includes("no-test-change"));
+});
