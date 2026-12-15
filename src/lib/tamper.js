@@ -175,6 +175,18 @@ const replacedStrong = (text, removed, added = []) => {
   return removed.find((r) => STRONG.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias))));
 };
 
+// "Restore this check": a patch on the file as the pull request left it, swapping the new line back to the exact line it
+// replaced, with up to 3 unchanged lines around it so git can place it. A suggestion for a person, never applied by us.
+const CONTEXT_LINES = 3;
+function restorePatch(path, hunk, line, now, was) {
+  const kept = hunk.lines.filter((l) => l.sign !== "-");
+  const at = kept.findIndex((l) => l.line === line);
+  if (at < 0) return undefined;
+  const around = kept.slice(Math.max(0, at - CONTEXT_LINES), at + CONTEXT_LINES + 1);
+  const body = around.flatMap((l) => (l.line === line ? [`-${now}`, `+${was}`] : [` ${l.text}`]));
+  return `--- a/${path}\n+++ b/${path}\n@@ -${around[0].line},${around.length} +${around[0].line},${around.length} @@\n${body.join("\n")}\n`;
+}
+
 const short = (text) => {
   const t = text.trim();
   return t.length > 80 ? `${t.slice(0, 77)}…` : t;
@@ -227,7 +239,10 @@ export function findTampering(diff, ignore = () => false) {
       const { added, removed, context } = hunk;
       if (test) for (const w of wrappedChecks(hunk)) findings.push({ file: file.path, line: w.line, kind: w.kind, text: short(w.text) });
       for (const { line, text } of added) {
-        const add = (kind, before) => findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}) });
+        const add = (kind, before) => {
+          const restore = before ? restorePatch(file.path, hunk, line, text, before) : undefined;
+          findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}), ...(restore ? { restore } : {}) });
+        };
         const code = withoutStrings(text);
         if (SUPPRESS.test(code)) add(COVERAGE_IGNORE.test(code) || (test && blocksInTest(code)) ? "suppressed" : "code-suppressed");
         else if (test && SKIP.test(code)) add("skipped", removed.find((r) => TEST_CASE.test(r.text))?.text);

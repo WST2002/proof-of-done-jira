@@ -7,6 +7,7 @@ const bold = (text) => txt(text, [{ type: "strong" }]);
 const code = (text) => txt(text, [{ type: "code" }]);
 const item = (...content) => ({ type: "listItem", content: [para(...content)] });
 const list = (items) => ({ type: "bulletList", content: items });
+const diffBlock = (text) => ({ type: "codeBlock", attrs: { language: "diff" }, content: [txt(text)] });
 
 /** Summary and description (Atlassian Document Format) of the fix task for blocked work item `key`. */
 export function fixTask(key, v) {
@@ -28,6 +29,12 @@ export function fixTask(key, v) {
       ...(e.after ? [txt(e.before ? " After: " : " "), code(e.after)] : []),
       ...(e.why ? [txt(` ${e.why}`)] : []),
     ))));
+    // The exact checks to put back, as a patch on the pull request's version of each file.
+    const restores = (p.evidence ?? []).filter((e) => e.restore);
+    if (restores.length) {
+      content.push(para(bold("Restore these checks"), txt(" (suggested change: make sure the old value is still what the work item asks for, then apply with git apply)")));
+      for (const e of restores) content.push(diffBlock(e.restore));
+    }
   }
   content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the exact checks"), merge it with green CI, then press Check again on ${key}.`)));
   content.push(para(txt("Created by Proof of Done.", [{ type: "em" }])));

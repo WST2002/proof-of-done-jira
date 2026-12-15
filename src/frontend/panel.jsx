@@ -1,6 +1,6 @@
 // Work item panel: the same check the Done transition runs, shown before anyone tries to move the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Box, Button, Code, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield, useProductContext } from "@forge/react";
+import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield, useProductContext } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 const CHECK_STATE = (c) => (c.conclusion === "success" ? "success" : c.status !== "completed" ? "inprogress" : c.conclusion === "skipped" || c.conclusion === "neutral" ? "default" : "removed");
@@ -16,7 +16,7 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "information", title: "No pull request yet", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". Work with no code can carry the label no-code.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
-  if (result.problems?.some((p) => p.kind === "tampering")) return { appearance: "error", title: "Blocked: the tests were changed to pass", body: "CI may be green, but these changes make the tests prove less than before. Next: restore the checks below in the pull request, then press Check again." };
+  if (result.problems?.some((p) => p.kind === "tampering")) return { appearance: "error", title: "Blocked: the tests were changed to pass", body: "CI may be green, but these changes make the tests prove less than before. Next: restore the checks below in the pull request (each comes with the patch to do it), then press Check again." };
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
 
@@ -41,6 +41,14 @@ function Evidence({ items, url }) {
               </Text>
             ) : null}
             {e.why ? <Text>{e.why}</Text> : null}
+            {e.restore ? (
+              <Stack space="space.050">
+                <Text>
+                  <Strong>Restore this check:</Strong> this patch puts the exact line back. Make sure the old value is still what the work item asks for.
+                </Text>
+                <CodeBlock language="diff" text={e.restore} showLineNumbers={false} />
+              </Stack>
+            ) : null}
           </Stack>
         </Box>
       ))}
