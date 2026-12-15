@@ -79,7 +79,7 @@ When someone moves a work item to Done, Proof of Done reads the GitHub or Bitbuc
 - no test was **weakened, skipped or deleted** to get green: `toBe(9)` turned into `toBeDefined()`, a new `it.skip`, a test timeout more than doubled, a test emptied of its checks, retries added to a flaky test, or a lowered coverage threshold,
 - a pull request whose commits credit an **AI agent** (a `Co-Authored-By: Claude/Copilot/...` trailer or a bot author) adds at least one new exact assertion.
 
-Two things are shown as a heads-up, not a block, because they are sometimes deliberate: an error caught and ignored, and snapshot files (`.snap`) re-recorded in a pull request that changes no code. An updated snapshot that comes with a code change counts as a test change.
+Three things are shown as a heads-up, not a block, because they are sometimes deliberate: an error caught and ignored, snapshot files (`.snap`) re-recorded in a pull request that changes no code, and a mock added to an existing test with no new check (the old assertion may now be checking the mock). An updated snapshot that comes with a code change counts as a test change.
 
 ## What you get
 
