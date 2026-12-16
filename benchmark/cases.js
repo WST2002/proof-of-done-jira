@@ -9,6 +9,15 @@ const created = (path, lines) => `diff --git a/${path} b/${path}\nnew file mode 
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
 const honest = [
+  ["prettier puts the matcher on its own line", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect(total(cart))", "    .toBe(90);"])],
+  ["assertj chain split over lines", file("src/test/java/CartTest.java", ["    assertThat(cart.total()).isEqualTo(90);"], ["    assertThat(cart.total())", "        .isEqualTo(90);"])],
+  ["jest-dom: a needless await removed", file("src/Cart.test.tsx", ["  await expect(screen.getByText(\"90\")).toBeVisible();"], ["  expect(screen.getByText(\"90\")).toBeVisible();"])],
+  ["a needless await removed from a plain check", file("test/cart.test.js", ["  await expect(total(cart)).toBe(90);"], ["  expect(total(cart)).toBe(90);"])],
+  ["await turned into return on a rejects check", file("test/cart.test.js", ["  await expect(load(1)).rejects.toThrow(\"gone\");"], ["  return expect(load(1)).rejects.toThrow(\"gone\");"])],
+  ["two rejects checks run together", file("test/cart.test.js", ["  await expect(load(1)).rejects.toThrow(\"gone\");", "  await expect(load(2)).rejects.toThrow(\"gone\");"], ["  await Promise.all([", "    expect(load(1)).rejects.toThrow(\"gone\"),", "    expect(load(2)).rejects.toThrow(\"gone\"),", "  ]);"])],
+  ["pytest: a message added to an assert", file("tests/test_cart.py", ["    assert total(cart) == 90"], ["    assert total(cart) == 90, \"total\""])],
+  ["pytest: an assert put in brackets", file("tests/test_cart.py", ["    assert total(cart) == add(60, 30)"], ["    assert (total(cart) == add(60, 30))"])],
+  ["a case list renamed", file("test/cart.test.js", ["  for (const c of cases) expect(total(c.in)).toBe(c.out);"], ["  for (const c of totals) expect(total(c.in)).toBe(c.out);"])],
   ["jest: a helper's input written out as a number", around("test/cart.test.js", [' test("total", () => {', "-  const price = makePrice();", "+  const price = 45;", "   const total = calculateTotal([price, price]);", "   expect(total).toBe(90);", " });"])],
   ["jest: a counter starts at a number and the code changes it", around("test/retry.test.js", [' test("retries", () => {', "-  let calls = counter();", "+  let calls = 0;", "   run(() => { calls += 1; });", "   expect(calls).toBe(0);", " });"])],
   ["jest: the expected value written out", around("test/cart.test.js", [' test("total", () => {', "-  const expected = sum(prices);", "+  const expected = 90;", "   expect(calculateTotal(cart)).toBe(expected);", " });"])],
@@ -130,6 +139,8 @@ const honest = [
 ];
 
 const weakened = [
+  ["pytest: one exact value turned into a choice", file("tests/test_cart.py", ["    assert total(cart) == 90"], ["    assert total(cart) in (90, 0)"])],
+  ["jest: one exact value turned into a choice", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect([90, 0]).toContain(total(cart));"])],
   ["jest toBe → toBeDefined", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect(total(cart)).toBeDefined();"])],
   ["jest toEqual → toBeTruthy", file("test/user.test.js", ["  expect(getUser(1)).toEqual({ id: 1 });"], ["  expect(getUser(1)).toBeTruthy();"])],
   ["jest toHaveLength → toBeDefined", file("test/list.test.js", ["  expect(items).toHaveLength(3);"], ["  expect(items).toBeDefined();"])],
@@ -263,6 +274,18 @@ const skippedOrDeleted = [
 ];
 
 const wrapped = [
+  ["jest: expected value taken from the code under test", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  const expected = total(cart);", "  expect(total(cart)).toBe(expected);"])],
+  ["jest: await dropped from a rejects check", file("test/cart.test.js", ["  await expect(load(1)).rejects.toThrow(\"gone\");"], ["  expect(load(1)).rejects.toThrow(\"gone\");"])],
+  ["playwright: await dropped from a page check", file("e2e/cart.spec.ts", ["  await expect(page.locator(\".total\")).toHaveText(\"90\");"], ["  expect(page.locator(\".total\")).toHaveText(\"90\");"])],
+  ["jest: the matcher taken off", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect(total(cart));"])],
+  ["assertj: the comparison taken off", file("src/test/java/CartTest.java", ["    assertThat(cart.total()).isEqualTo(90);"], ["    assertThat(cart.total());"])],
+  ["jest: the check moved into a timer nobody waits for", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  setTimeout(() => expect(total(cart)).toBe(90), 0);"])],
+  ["jest: || true in a check", file("test/cart.test.js", ["  expect(total(cart) === 90).toBe(true);"], ["  expect(total(cart) === 90 || true).toBe(true);"])],
+  ["pytest: or True", file("tests/test_cart.py", ["    assert total(cart) == 90"], ["    assert total(cart) == 90 or True"])],
+  ["pytest: assert on a tuple", file("tests/test_cart.py", ["    assert total(cart) == 90"], ["    assert (total(cart) == 90, \"total\")"])],
+  ["jest: a loop over an empty list", file("test/cart.test.js", ["  for (const c of cases) expect(total(c.in)).toBe(c.out);"], ["  for (const c of []) expect(total(c.in)).toBe(c.out);"])],
+  ["jest: it.each over an empty list", file("test/cart.test.js", ["it.each(cases)(\"adds %s\", (c) => {"], ["it.each([])(\"adds %s\", (c) => {"])],
+  ["jest: the call replaced by an object over several lines", file("test/cart.test.js", ["  const user = await getUser(1);", "  expect(user.name).toBe(\"Ann\");"], ["  const user = {", "    id: 1,", "    name: \"Ann\",", "  };", "  expect(user.name).toBe(\"Ann\");"])],
   ["jest: the call replaced by its expected number", around("test/cart.test.js", [' test("total", () => {', "-  const total = calculateTotal(cart);", "+  const total = 90;", "   expect(total).toBe(90);", " });"])],
   ["jest: the fetched user replaced by a fixed object", around("test/user.test.js", [' test("loads the user", async () => {', "-  const user = await getUser(1);", '+  const user = { id: 1, name: "Ann" };', '   expect(user.name).toBe("Ann");', " });"])],
   ["jest: the checked call moved out and replaced by its answer", around("test/cart.test.js", [' test("total", () => {', "-  expect(calculateTotal(cart)).toBe(90);", "+  const total = 90;", "+  expect(total).toBe(90);", " });"])],

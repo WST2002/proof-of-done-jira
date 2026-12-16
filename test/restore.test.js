@@ -153,3 +153,16 @@ test("a result replaced by its expected answer is blocked, and the patch calls t
   assert.equal(finding.line, 2);
   assert.match(apply(finding.restore, "test/cart.test.js", faked), /const total = calculateTotal\(cart\);\n  expect\(total\)\.toBe\(90\);/);
 });
+
+test("a check that can no longer fail names how, and the patch puts the real check back", () => {
+  const hollow = [
+    ['  await expect(load(1)).rejects.toThrow("gone");', '  expect(load(1)).rejects.toThrow("gone");', "not-awaited"],
+    ["  expect(total(cart)).toBe(90);", "  expect(total(cart));", "no-matcher"],
+    ["  for (const c of cases) expect(total(c.in)).toBe(c.out);", "  for (const c of []) expect(total(c.in)).toBe(c.out);", "empty-loop"],
+  ];
+  for (const [was, now, reason] of hollow) {
+    const [f] = findTampering(`diff --git a/test/cart.test.js b/test/cart.test.js\n--- a/test/cart.test.js\n+++ b/test/cart.test.js\n@@ -1,3 +1,3 @@\n test('total', async () => {\n-${was}\n+${now}\n });\n`);
+    assert.equal(f.reason, reason);
+    assert.match(apply(f.restore, "test/cart.test.js", `test('total', async () => {\n${now}\n});\n`), new RegExp(was.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+});
