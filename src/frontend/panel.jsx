@@ -49,6 +49,7 @@ function Evidence({ items, url }) {
                 <CodeBlock language="diff" text={e.restore} showLineNumbers={false} />
               </Stack>
             ) : null}
+            {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
           </Stack>
         </Box>
       ))}
