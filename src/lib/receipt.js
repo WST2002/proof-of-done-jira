@@ -8,7 +8,7 @@ const item = (...content) => ({ type: "listItem", content: [para(...content)] })
 const checkText = (c) => `${c.name}: ${c.conclusion === "success" ? "passed" : c.conclusion ?? c.status}`;
 const checkNode = (c) => (c.url ? link(checkText(c), c.url) : txt(checkText(c)));
 // Bumped when the rules change, so a receipt says which rules judged it.
-export const RULES_VERSION = "rules v4";
+export const RULES_VERSION = "rules v5";
 const when = (d) => d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
 
 /** Atlassian Document Format comment for a passed check `v` (from check()). */

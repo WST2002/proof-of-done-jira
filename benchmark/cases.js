@@ -9,6 +9,12 @@ const created = (path, lines) => `diff --git a/${path} b/${path}\nnew file mode 
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
 const honest = [
+  ["jest: a helper's input written out as a number", around("test/cart.test.js", [' test("total", () => {', "-  const price = makePrice();", "+  const price = 45;", "   const total = calculateTotal([price, price]);", "   expect(total).toBe(90);", " });"])],
+  ["jest: a counter starts at a number and the code changes it", around("test/retry.test.js", [' test("retries", () => {', "-  let calls = counter();", "+  let calls = 0;", "   run(() => { calls += 1; });", "   expect(calls).toBe(0);", " });"])],
+  ["jest: the expected value written out", around("test/cart.test.js", [' test("total", () => {', "-  const expected = sum(prices);", "+  const expected = 90;", "   expect(calculateTotal(cart)).toBe(expected);", " });"])],
+  ["pytest: a fixed id passed to the code", around("tests/test_user.py", [" def test_user():", "-    user_id = make_id()", "+    user_id = 7", "     user = load(user_id)", "     assert user.id == 7"])],
+  ["junit: a fixed clock value used as input", around("src/test/java/ClockTest.java", ["   @Test void expires() {", "-    long now = System.currentTimeMillis();", "+    long now = 1000L;", "     Token token = new Token(now);", "     assertEquals(1000L, token.createdAt());", "   }"])],
+  ["go: want becomes a fixed value", around("cart/cart_test.go", [" func TestTotal(t *testing.T) {", "-\twant := sum(prices)", "+\twant := 90", " \tif got := Total(cart); got != want {", " \t\tt.Fatal(got)", " \t}", " }"])],
   ["rename a test", file("test/cart.test.js", ["test('adds', () => {"], ["test('adds two items', () => {"])],
   ["add a new exact test", file("test/cart.test.js", [], ["test('totals', () => {", "  expect(total([1, 2])).toBe(3);", "});"])],
   ["toBeTruthy → toBe(true) (stronger)", file("test/cart.test.js", ["  expect(isEmpty([])).toBeTruthy();"], ["  expect(isEmpty([])).toBe(true);"])],
@@ -257,6 +263,13 @@ const skippedOrDeleted = [
 ];
 
 const wrapped = [
+  ["jest: the call replaced by its expected number", around("test/cart.test.js", [' test("total", () => {', "-  const total = calculateTotal(cart);", "+  const total = 90;", "   expect(total).toBe(90);", " });"])],
+  ["jest: the fetched user replaced by a fixed object", around("test/user.test.js", [' test("loads the user", async () => {', "-  const user = await getUser(1);", '+  const user = { id: 1, name: "Ann" };', '   expect(user.name).toBe("Ann");', " });"])],
+  ["jest: the checked call moved out and replaced by its answer", around("test/cart.test.js", [' test("total", () => {', "-  expect(calculateTotal(cart)).toBe(90);", "+  const total = 90;", "+  expect(total).toBe(90);", " });"])],
+  ["jest: the result renamed and replaced by its answer", around("test/cart.test.js", [' test("total", () => {', "-  const result = calculateTotal(cart);", "-  expect(result).toBe(90);", "+  const total = 90;", "+  expect(total).toBe(90);", " });"])],
+  ["pytest: the call replaced by its expected number", around("tests/test_cart.py", [" def test_total():", "-    total = calculate_total(cart)", "+    total = 90", "     assert total == 90"])],
+  ["junit: the call replaced by its expected number", around("src/test/java/CartTest.java", ["   @Test void total() {", "-    int total = cart.total();", "+    int total = 90;", "     assertEquals(90, total);", "   }"])],
+  ["go: the call replaced by its expected number", around("cart/cart_test.go", [" func TestTotal(t *testing.T) {", "-\tgot := Total(cart)", "+\tgot := 90", " \tif got != 90 {", " \t\tt.Fatal(got)", " \t}", " }"])],
   ["existing check wrapped in try with an empty catch", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) {}", " });"])],
   ["existing check moved under a new if", around("test/cart.test.js", [" test('total', () => {", "+  if (process.env.STRICT) {", "     expect(total(cart)).toBe(90);", "+  }", " });"])],
   ["python: assert wrapped in try/except pass", around("tests/test_cart.py", [" def test_total():", "+    try:", "         assert total(cart) == 90", "+    except AssertionError:", "+        pass"])],

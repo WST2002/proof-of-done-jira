@@ -143,3 +143,13 @@ test("the new kinds with an old line to put back come with patches git applies",
     assert.equal(apply(f.restore, path, `${afterLines.join("\n")}\n`), `${before.join("\n")}\n`, path);
   }
 });
+
+test("a result replaced by its expected answer is blocked, and the patch calls the code again", () => {
+  const faked = ["test('total', () => {", "  const total = 90;", "  expect(total).toBe(90);", "});", ""].join("\n");
+  const diff = ["diff --git a/test/cart.test.js b/test/cart.test.js", "--- a/test/cart.test.js", "+++ b/test/cart.test.js", "@@ -1,4 +1,4 @@", " test('total', () => {", "-  const total = calculateTotal(cart);", "+  const total = 90;", "   expect(total).toBe(90);", " });", ""].join("\n");
+  const [finding] = findTampering(diff);
+  assert.equal(finding.kind, "always-passes");
+  assert.equal(finding.reason, "faked");
+  assert.equal(finding.line, 2);
+  assert.match(apply(finding.restore, "test/cart.test.js", faked), /const total = calculateTotal\(cart\);\n  expect\(total\)\.toBe\(90\);/);
+});
