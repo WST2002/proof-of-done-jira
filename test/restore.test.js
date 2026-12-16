@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { applyCommand } from "../src/lib/apply.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,15 +67,15 @@ test("findings with nothing exact to put back carry no patch", () => {
   for (const f of findTampering(removed)) assert.equal(f.restore, undefined);
 });
 
-test("the patch reaches the panel evidence and the fix task as a diff code block", () => {
+test("the patch reaches the panel evidence and the fix task as a ready-to-paste git apply command", () => {
   const pr = { number: 12, url: "https://github.com/acme/shop/pull/12", merged: true, files: ["src/cart.js", "test/cart.test.js"], diff: weakening, checks: [{ name: "test", status: "completed", conclusion: "success" }] };
   const v = verdict([pr]);
   const [e] = v.problems.find((p) => p.kind === "tampering").evidence;
   assert.match(e.restore, /\+  expect\(total\(cart\)\)\.toBe\(90\);/);
   const { description } = fixTask("SHOP-4", v);
   const block = description.content.find((n) => n.type === "codeBlock");
-  assert.equal(block.attrs.language, "diff");
-  assert.equal(block.content[0].text, e.restore);
+  assert.equal(block.attrs.language, "bash");
+  assert.equal(block.content[0].text, applyCommand(e.restore));
 });
 
 // Two checks weakened a line apart: one patch puts both back, so applying it never breaks the other.

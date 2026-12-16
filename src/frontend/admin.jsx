@@ -235,7 +235,7 @@ function Admin() {
       <Stack space="space.100">
         <Label labelFor="token">GitHub token (optional)</Label>
         <Textfield id="token" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={hasToken ? "A token is saved. Type a new one to replace it." : "Paste a read-only token"} />
-        <HelperMessage>Needed for private repositories, and recommended for public ones: GitHub allows only 60 requests an hour without one. A fine-grained token with read-only access to the repositories is enough. It is stored encrypted and never shown again.</HelperMessage>
+        <HelperMessage>Needed for private repositories, and recommended for public ones: without one, checks use the app's built-in read-only token for public repositories, shared by every site (GitHub allows only 60 requests an hour with no token at all). A fine-grained token with read-only access to the repositories is enough. It is stored encrypted and never shown again.</HelperMessage>
         <GithubAccess refresh={saved} />
       </Stack>
 

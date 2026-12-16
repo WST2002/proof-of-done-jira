@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield, useProductContext } from "@forge/react";
 import { invoke } from "@forge/bridge";
+import { applyCommand } from "../lib/apply.js";
 
 const CHECK_STATE = (c) => (c.conclusion === "success" ? "success" : c.status !== "completed" ? "inprogress" : c.conclusion === "skipped" || c.conclusion === "neutral" ? "default" : "removed");
 const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : "");
@@ -68,9 +69,6 @@ function Evidence({ items, url }) {
   );
 }
 
-// The patch as one command: a quoted here-document keeps every character and ends the patch with a newline,
-// so it still applies when the block is copied by selecting it.
-const applyCommand = (patch) => `git apply <<'PROOF_OF_DONE_PATCH'\n${patch.endsWith("\n") ? patch : `${patch}\n`}PROOF_OF_DONE_PATCH`;
 
 // Shown before the first pull request is linked, so a new user knows what the box is for.
 const WHY_CARD = "CI can turn green because a test was skipped, deleted or loosened. Proof of Done reads each pull request linked to this work item and keeps it out of Done until the tests still prove what they proved before.";
