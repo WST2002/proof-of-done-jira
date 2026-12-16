@@ -23,8 +23,8 @@ function client(fetch, token) {
     if (!res.ok) {
       const body = (await res.text()).slice(0, 200);
       if ((res.status === 403 || res.status === 429) && /rate limit/i.test(body))
-        throw new Error("GitHub's rate limit for requests without a token was reached. An admin should set GITHUB_TOKEN (a read-only token) so checks keep working.");
-      if (res.status === 404) throw new Error(`GitHub repository not found or not readable: ${path.split("/").slice(2, 4).join("/")}. Check GITHUB_REPO, and set GITHUB_TOKEN for a private repository.`);
+        throw new Error("GitHub's limit for checks without a token was reached. An admin can add a read-only GitHub token in the Proof of Done settings, then press Check again.");
+      if (res.status === 404) throw new Error(`GitHub repository not found or not readable: ${path.split("/").slice(2, 4).join("/")}. Check the repository in the Proof of Done settings, and add a read-only GitHub token there if it is private.`);
       throw new Error(`GitHub ${res.status} for ${path}: ${body}`);
     }
     return asDiff ? res.text() : res.json();
