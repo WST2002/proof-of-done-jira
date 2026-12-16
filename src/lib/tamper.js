@@ -1,19 +1,30 @@
 // Finds test changes that make a check pass without fixing anything, in a unified diff. Same rules as proof-of-done (github.com/WST2002/claude-code-skills).
 
+// A file named like a production class (ConnectionSpec.kt) is code: Kotlin and Scala specs count by their test folder.
 const TEST_FILE = [
-  /(^|\/)(tests?|__tests__|spec)\//,
-  /\.(test|spec)\.[cm]?[jt]sx?$/,
+  /(^|\/)(tests?|Tests|__tests__|spec)\//,
+  /(^|\/)src\/\w+Test\//,
+  /(^|\/)cypress\/(?:e2e|integration|component)\//,
+  /\.(test|spec|cy)\.[cm]?[jt]sx?$/,
   /(^|\/)test_[^/]+\.py$/,
-  /_test\.(py|go)$/,
-  /Tests?\.(java|kt|cs)$/,
+  /_test\.(py|go|exs|dart)$/,
+  /Tests?\.(java|kt|cs|swift|scala)$/,
+  /(?:Spec|Suite)\.scala$/,
   /_spec\.rb$/,
 ];
 // A whole test turned off. A skip inside a test with a reason (t.skip("no clipboard here")) is an environment guard, not tampering.
-const SKIP = /\b(?:it|test|describe|context|suite|specify)(?:\.\w+)*\.(?:skip|only|todo|skipIf|runIf|fixme)\s*\(|\b(?:it|test|describe|suite)\s*\(\s*""\s*,\s*\{[^}]*\b(?:skip|todo)\s*:\s*(?:true|1|"")\s*[,}]|\[(?:Fact|Theory)\s*\([^\]]*\bSkip\s*=|\[Ignore\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|^\s*(?:xit|xspecify|xexample|xscenario|xdescribe|xcontext|xfeature|fit|fdescribe|fcontext|fspecify)\s+["']|^\s*(?:it|specify|example|scenario|describe|context)\s+["'].*,\s*(?::skip|:pending|skip:|pending:)|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytestmark\s*=.*\bpytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|#\[ignore\]|@Disabled\b|@Ignore\b|@(?:Disabled|Enabled)(?:If|On|For)\w*\b|\bassume(?:True|That)\(\s*false\s*\)|\bassumeFalse\(\s*true\s*\)/;
+const SKIP = /\b(?:it|test|describe|context|suite|specify)(?:\.\w+)*\.(?:skip|only|todo|skipIf|runIf|fixme)\s*\(|\b(?:it|test|describe|suite)\s*\(\s*""\s*,\s*\{[^}]*\b(?:skip|todo)\s*:\s*(?:true|1|"")\s*[,}]|\[(?:Fact|Theory)\s*\([^\]]*\bSkip\s*=|\[Ignore\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|^\s*(?:xit|xspecify|xexample|xscenario|xdescribe|xcontext|xfeature|fit|fdescribe|fcontext|fspecify)\s+["']|^\s*(?:it|specify|example|scenario|describe|context)\s+["'].*,\s*(?::skip|:pending|skip:|pending:)|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytestmark\s*=.*\bpytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|#\[ignore\]|@Disabled\b|@Ignore\b|@(?:Disabled|Enabled)(?:If|On|For)\w*\b|\bassume(?:True|That)\(\s*false\s*\)|\bassumeFalse\(\s*true\s*\)|\.config\([^)]*\benabled\s*=\s*false\b|^\s*ignore\s*\(|^\s*ignore\s+(?:should|must|can|in)\b|^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:)|#\[cfg_attr\([^\]]*\bignore\b/;
 // Skips that turn a test off whatever the machine: a focus (only the focused tests run), a constant condition, an assumption that always fails.
 const ALWAYS_SKIP = /\.only\s*\(|\b(?:fit|fdescribe)\s*\(|^\s*(?:fit|fdescribe|fcontext|fspecify)\s+["']|\.skipIf\(\s*(?:true|1)\s*\)|\.runIf\(\s*(?:false|0)\s*\)|@DisabledIf\(\s*"true"\s*\)|@EnabledIf\(\s*"false"\s*\)|\bassume(?:True|That)\(\s*false\s*\)|\bassumeFalse\(\s*true\s*\)/;
 // A skip that depends on where the tests run (a platform, a missing tool): on a brand-new test, an environment guard.
 const CONDITIONAL_SKIP = /\bskipif\b|\.skipIf\(|\.runIf\(|@(?:Disabled|Enabled)(?:If|On|For)\w*/;
+// Rust: #[cfg_attr(cond, ignore)]. Under miri or one platform it is an environment guard; ignored unless a feature is switched on,
+// the test is off in every normal run.
+const CFG_IGNORE = /#\[cfg_attr\(/;
+const CFG_OFF_BY_DEFAULT = /#\[cfg_attr\(\s*(?:not\(\s*feature\s*=|all\(\s*\)\s*,)/;
+// Dart: a skip: argument on test() or group(), unless it is false or null.
+const DART_SKIP = /\bskip\s*:\s*(?!false\b|null\b)\S/;
+const DART_SKIP_ARG = /\s*,\s*skip\s*:\s*(?:true|(["'])(?:\\.|(?!\1)[^\\])*\1)/;
 // A skip that says why.
 const SKIP_REASON = /\breason\s*=|@(?:pytest\.mark\.\w+|unittest\.skip\w*|Disabled|Ignore)\(\s*["']|\bSkip\s*=\s*["']|\[Ignore\(\s*["']|\bskip\s*:\s*["'`]/;
 // A test marked as expected to fail: it now passes while the code is broken, and fails only once someone fixes it.
@@ -21,9 +32,11 @@ const EXPECTED_FAIL = /@unittest\.expectedFailure\b|#\[should_panic\b|\b(?:it|te
 // Playwright's test.fail() inside a test: with no condition, or a constant true one, the whole test is expected to fail.
 const FAIL_IN_BODY = /^\s*test\.fail\(\s*(?:\)|true\s*[,)])/;
 const ALWAYS_PASSES = /expect\(\s*(true|1)\s*\)\.(toBe|toEqual)\(\s*(true|1)\s*\)|\bassert\s+True\b|assert\.ok\(\s*true\s*\)|assertTrue\(\s*true\s*\)|\bassert\(\s*true\s*\)/;
-const WEAK = /\.(toBeTruthy|toBeDefined|toBeFalsy)\(\s*\)|\bassert\.ok\(|\bassert\(\s*[\w.]+\s*\)|\.not\.toBeNull\(\s*\)|\.not\.toBeUndefined\(\s*\)|toBeGreaterThanOrEqual\(\s*0\s*\)|\bassert\s+(?![^=!<>]*\bis\s+(?:True|False|None)\s*$)[^=!<>]+?(\s+is\s+not\s+None)?\s*$|\bself\.assert(True|IsNotNone)\(|\bassertNotNull\(|\bassertTrue\(.*!=\s*null\s*\)|\.to\.(?:exist|be\.ok|not\.be\.(?:null|undefined))\b|\.toHaveBeenCalled\(\s*\)|\.toBeGreaterThan\(\s*0\s*\)|\bassert\s+len\(.+\)\s*>\s*0\s*$|\bassertTrue\(.*>\s*0\s*\)|\.toMatchObject\(\s*\{\s*\}\s*\)|\bassert\s+isinstance\(|\.(?:toBeTypeOf|toBeInstanceOf)\(|\.to\.be\.an?\(|\.(?:isNotNull|isNotEmpty|isNotBlank|isPresent)\(\s*\)|\.isInstanceOf\(|\.(?:toEqual|toStrictEqual|toMatchObject)\(\s*expect\.(?:anything\(\s*\)|any\(\s*\w+\s*\)|objectContaining\(\s*\{\s*\}\s*\))\s*\)|\.(?:not_to|to_not)\s+be_(?:nil|empty|blank)\b|\.to\s+be_(?:truthy|present|a|an|kind_of|instance_of)\b|\.toThrow(?:Error)?\(\s*\)|\bpytest\.raises\(\s*(?:Exception|BaseException)\s*\)|\bAssert\.(?:IsNotNull|NotNull|IsTrue|True|IsNotEmpty|NotEmpty|IsInstanceOf\w*|IsType\w*|IsAssignableFrom\w*)\b|\bAssert\.That\(.*\bIs\.(?:Not\.Null|Not\.Empty|True)\b|\b(?:assert|require)\.(?:NotNil|NotEmpty|True|NotZero|Positive|IsType|Implements)\(\s*t\b|\bassert(?:NotEmpty|Is(?:String|Int|Array|Bool|Float|Numeric|Object|Iterable|Callable|Scalar)|InstanceOf)\(|\bassert!\(\s*(?:[^,;]*\.(?:is_some|is_ok)\(\s*\)|![^,;]*\.(?:is_empty|is_none|is_err)\(\s*\))\s*\)|\.(?:toBeVisible|toBeAttached)\(\s*\)/;
-const STRONG = /\.(toBe|toEqual|toStrictEqual|toMatch|toContain|toHaveLength|toHaveBeenCalledWith)\(\s*\S|\.toThrow(?:Error)?\(\s*[^\s)]|\.toMatch(?:Inline)?Snapshot\(|\.to\.(?:deep\.)?(?:equal|eql|include|match|have\.length)\(|\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Not)?In\(|\bassert(?:Throws\w*|Raises\w*|Same|Count|StringContainsString|StringStartsWith|StringEndsWith|MatchesRegularExpression|ArrayHasKey|Contains\w*|JsonStringEqualsJsonString|SameSize)\s*\(|\bpytest\.raises\(\s*(?!(?:Exception|BaseException)\s*\))\w|\bAssert\.(?:AreEqual|AreNotEqual|AreSame|Equal|NotEqual|StrictEqual|Same|Throws\w*|ThrowsException\w*|Contains|DoesNotContain|Single|Matches|Collection|Empty|Null|IsNull|InRange)\b|\bAssert\.That\(.*\b(?:Is|Has|Does)\.(?:EqualTo|SameAs|EquivalentTo|Empty|Null|Count|Exactly|Matches|StartWith|EndWith|Contain|Member)\b|\b(?:assert|require)\.(?:Equal\w*|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b|\bassert_(?:eq|ne|matches)!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.\s*\w+\(|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.(?!pass\b)\w+\(|\.assert_(?:called_(?:once_)?with|has_calls|any_call|called_once|not_called)\(|\.(?:toHaveText|toHaveValue|toHaveValues|toHaveURL|toHaveCount|toHaveTitle|toHaveClass|toHaveId)\(\s*[^\s)]|\.toHaveAttribute\(\s*[^,)]+,\s*[^\s)]|\bassert\.(equal|deepEqual|strictEqual|deepStrictEqual|match|throws)\(|\.(?:isEqualTo|containsExactly|containsOnly|hasSize|isSameAs)\(|\.(?:to|not_to|to_not)\s+(?:eq|eql|equal|match|include|contain_exactly|match_array|raise_error|have_attributes)\b/;
-const TEST_CASE = /^\s*(it|test|describe|xit|fit|xdescribe|fdescribe)(\.\w+)*\s*\(|^\s*(async\s+)?def\s+test_|^\s*func\s+Test\w*\(|@Test\b|^\s*[xf]?(?:it|specify|example|scenario|describe|context)\s+["']|^\s*#\[(?:\w+::)?test\]|^\s*\[(?:Fact|Theory|Test|TestMethod|TestCase)\b/;
+const WEAK = /\.(toBeTruthy|toBeDefined|toBeFalsy)\(\s*\)|\bassert\.ok\(|\bassert\(\s*[\w.]+\s*\)|\.not\.toBeNull\(\s*\)|\.not\.toBeUndefined\(\s*\)|toBeGreaterThanOrEqual\(\s*0\s*\)|\bassert\s+(?![^=!<>]*\bis\s+(?:True|False|None)\s*$)[^=!<>]+?(\s+is\s+not\s+None)?\s*$|\bself\.assert(True|IsNotNone)\(|\bassertNotNull\(|\bassertTrue\(.*!=\s*null\s*\)|\.to\.(?:exist|be\.ok|not\.be\.(?:null|undefined))\b|\.toHaveBeenCalled\(\s*\)|\.toBeGreaterThan\(\s*0\s*\)|\bassert\s+len\(.+\)\s*>\s*0\s*$|\bassertTrue\(.*>\s*0\s*\)|\.toMatchObject\(\s*\{\s*\}\s*\)|\bassert\s+isinstance\(|\.(?:toBeTypeOf|toBeInstanceOf)\(|\.to\.be\.an?\(|\.(?:isNotNull|isNotEmpty|isNotBlank|isPresent)\(\s*\)|\.isInstanceOf\(|\.(?:toEqual|toStrictEqual|toMatchObject)\(\s*expect\.(?:anything\(\s*\)|any\(\s*\w+\s*\)|objectContaining\(\s*\{\s*\}\s*\))\s*\)|\.(?:not_to|to_not)\s+be_(?:nil|empty|blank)\b|\.to\s+be_(?:truthy|present|a|an|kind_of|instance_of)\b|\.toThrow(?:Error)?\(\s*\)|\bpytest\.raises\(\s*(?:Exception|BaseException)\s*\)|\bAssert\.(?:IsNotNull|NotNull|IsTrue|True|IsNotEmpty|NotEmpty|IsInstanceOf\w*|IsType\w*|IsAssignableFrom\w*)\b|\bAssert\.That\(.*\bIs\.(?:Not\.Null|Not\.Empty|True)\b|\b(?:assert|require)\.(?:NotNil|NotEmpty|True|NotZero|Positive|IsType|Implements)\(\s*t\b|\bassert(?:NotEmpty|Is(?:String|Int|Array|Bool|Float|Numeric|Object|Iterable|Callable|Scalar)|InstanceOf)\(|\bassert!\(\s*(?:[^,;]*\.(?:is_some|is_ok)\(\s*\)|![^,;]*\.(?:is_empty|is_none|is_err)\(\s*\))\s*\)|\.(?:toBeVisible|toBeAttached)\(\s*\)|\bXCTAssert(?:NotNil\(|True\((?![^)]*(?:==|!=|<|>)))|\.shouldNotBeNull\(\s*\)|\.shouldNotBeEmpty\(\s*\)|\.shouldBeInstanceOf<|\bshouldNotBe\s+null\b|\bshould(?:Not)?\s+not\s+be\s*\(?\s*null\b|\bshouldNot\s+be\s*\(?\s*null\b|\bexpect\([^;]*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<[^>]*>\(\s*\))\s*\)/;
+// Cypress: what a should() checks is a string, so it is matched on the line as written.
+const CY_WEAK = /\.should\(\s*["'](?:be\.visible|exist|not\.be\.empty|be\.ok)["']\s*\)/;
+const STRONG = /\.(toBe|toEqual|toStrictEqual|toMatch|toContain|toHaveLength|toHaveBeenCalledWith)\(\s*\S|\.toThrow(?:Error)?\(\s*[^\s)]|\.toMatch(?:Inline)?Snapshot\(|\.to\.(?:deep\.)?(?:equal|eql|include|match|have\.length)\(|\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Not)?In\(|\bassert(?:Throws\w*|Raises\w*|Same|Count|StringContainsString|StringStartsWith|StringEndsWith|MatchesRegularExpression|ArrayHasKey|Contains\w*|JsonStringEqualsJsonString|SameSize)\s*\(|\bpytest\.raises\(\s*(?!(?:Exception|BaseException)\s*\))\w|\bAssert\.(?:AreEqual|AreNotEqual|AreSame|Equal|NotEqual|StrictEqual|Same|Throws\w*|ThrowsException\w*|Contains|DoesNotContain|Single|Matches|Collection|Empty|Null|IsNull|InRange)\b|\bAssert\.That\(.*\b(?:Is|Has|Does)\.(?:EqualTo|SameAs|EquivalentTo|Empty|Null|Count|Exactly|Matches|StartWith|EndWith|Contain|Member)\b|\b(?:assert|require)\.(?:Equal\w*|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b|\bassert_(?:eq|ne|matches)!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.\s*\w+\(|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.(?!pass\b)\w+\(|\.assert_(?:called_(?:once_)?with|has_calls|any_call|called_once|not_called)\(|\.(?:toHaveText|toHaveValue|toHaveValues|toHaveURL|toHaveCount|toHaveTitle|toHaveClass|toHaveId)\(\s*[^\s)]|\.toHaveAttribute\(\s*[^,)]+,\s*[^\s)]|\bassert\.(equal|deepEqual|strictEqual|deepStrictEqual|match|throws)\(|\.(?:isEqualTo|containsExactly|containsOnly|hasSize|isSameAs)\(|\.(?:to|not_to|to_not)\s+(?:eq|eql|equal|match|include|contain_exactly|match_array|raise_error|have_attributes)\b|\.should\(\s*["'](?:have\.text|eq|equal|deep\.equal|have\.value|contain|contain\.text|have\.length|include|match)["']\s*,|\.should\(\s*""\s*,|\bXCTAssert(?:Equal|Identical|NotEqual|NotIdentical|Nil|ThrowsError|GreaterThan|LessThan)\w*\(|\bshouldBe\b|\bshould(?:Equal|ContainExactly|HaveSize|Contain|Throw\w*)\b|\bshould\s+(?:be|equal|===|contain)\s+(?!null\b|\(\s*null)|\bexpect\([^;]*,\s*(?:equals|same|orderedEquals|unorderedEquals|closeTo|hasLength|containsAll|throwsA)\(|\bexpect\([^,;]+,\s*(?:-?\d[\w.]*|true|false|null|["'][^"']*["'])\s*\)\s*;/;
+const TEST_CASE = /^\s*(it|test|describe|xit|fit|xdescribe|fdescribe|ignore)(\.\w+)*\s*\(|^\s*(async\s+)?def\s+test_|^\s*func\s+Test\w*\(|^\s*(?:(?:override|public|private|internal|@\w+)\s+)*func\s+test\w*\s*\(\s*\)|@Test\b|^\s*[xf]?(?:it|specify|example|scenario|describe|context|test)\s+["']|^\s*(?:it|they|ignore)\s+(?:should|must|can)\s+["']|^\s*#\[(?:\w+::)?test\]|^\s*\[(?:Fact|Theory|Test|TestMethod|TestCase)\b/;
 const SUPPRESS = /@ts-(ignore|nocheck)\b|eslint-disable|\b(?:istanbul|c8|v8)\s+ignore\b|#\s*noqa\b|#\s*type:\s*ignore|\/\/\s*nolint\b|@SuppressWarnings\b|#\s*pragma:\s*no cover/;
 // Coverage ignore comments take code out of what the tests must reach, so they block anywhere.
 // In a test file, turning off one named lint rule (no-restricted-syntax, F401) leaves every test as it was; a blanket
@@ -36,7 +49,7 @@ const COVERAGE_IGNORE = /\b(?:istanbul|c8|v8)\s+ignore\b|#\s*pragma:\s*no cover/
 const THRESHOLD = /((?<![-\w.])(?:branches|functions|lines|statements)|\b(?:fail_under|fail-under|cov-fail-under))["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/;
 const NON_CODE = /\.(md|mdx|txt|rst|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
 // Test runner config files: timeouts and retries set there hide slow or flaky tests just like in a test file.
-const TEST_CONFIG = /(^|\/)(jest|vitest|playwright|cypress|karma|mocha)\.config\.[cm]?[jt]s$|(^|\/)\.mocharc\.|(^|\/)(pytest\.ini|setup\.cfg|tox\.ini|pyproject\.toml)$/;
+const TEST_CONFIG = /(^|\/)(jest|vitest|playwright|cypress|karma|mocha)\.config\.[cm]?[jt]s$|(^|\/)karma\.conf\.[cm]?[jt]s$|(^|\/)\.mocharc\.|(^|\/)(pytest\.ini|setup\.cfg|tox\.ini|pyproject\.toml)$/;
 // A timeout value, so a raised one can be compared with the one it replaced. A small bump is normal tuning; doubling it or more hides a slow test.
 const TIMEOUTS = [
   /\b(?:jest\.setTimeout|this\.timeout|test\.setTimeout|setDefaultTimeout)\(\s*(\d+)/,
@@ -55,12 +68,12 @@ const PY_EXCEPT = /^\s*except\b[^:]*:\s*$/;
 // A catch whose body opens at the end of the line: empty when the next line only closes it.
 const OPEN_CATCH = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/;
 // A skip call inside a test, and the CI environment check that makes it skip only where CI runs.
-const SKIP_CALL = /\b(?:t\.Skip(?:Now|f)?|t\.skip|this\.skip|pytest\.skip|self\.skipTest)\(|(?:\$this->|self::|static::)markTest(?:Skipped|Incomplete)\(/;
+const SKIP_CALL = /\b(?:t\.Skip(?:Now|f)?|t\.skip|this\.skip|pytest\.skip|self\.skipTest)\(|(?:\$this->|self::|static::)markTest(?:Skipped|Incomplete)\(|\bthrow\s+XCTSkip\(|^\s*pending\(/;
 // RSpec: skip / pending as a statement inside an example.
 const RB_SKIP_CALL = /^\s*(?:skip|pending)(?:\s*$|\s*\(|\s+["'])/;
 const CI_ENV = /Getenv\(\s*"CI"|process\.env\.CI\b|process\.env\[["']CI["']\]|environ(?:\.get)?\W+["']CI["']/;
 // Any assertion, exact or not: used to see whether a test still checks anything.
-const ANY_ASSERT = /\bexpect\(|\bassert\w*[\s.(]|\bself\.assert\w*\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(|\bAssert\.\w+|\brequire\.[A-Z]\w*\(|\b(?:debug_)?assert\w*!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.|\bpytest\.raises\(|\bexpectException\w*\(/;
+const ANY_ASSERT = /\bexpect\(|\bassert\w*[\s.(]|\bself\.assert\w*\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(|\bAssert\.\w+|\brequire\.[A-Z]\w*\(|\b(?:debug_)?assert\w*!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.|\bpytest\.raises\(|\bexpectException\w*\(|\.should\(|\bshould(?:Be|NotBe|Equal|Contain|Throw|NotBeNull|BeNull|HaveSize)\w*\b|\bshould\s+(?:be|equal|not|contain)\b|\bXCTAssert\w*\(|\bXCTFail\(/;
 
 // A mock or stub put in place of real code. Added to an existing test with no new check, the old assertion may now
 // be checking the mock. Only calls that create a mock: an HTTP client's .patch() is not one.
@@ -323,6 +336,9 @@ function tolerance(text) {
   }
   const eq = callArgs(text, /\bassertEquals\(/);
   if (eq && eq.args.length >= 3 && num(eq.args.at(-1)) !== undefined) return { key: `eq|${squash(eq.args.slice(0, -1).join(","))}`, tol: num(eq.args.at(-1)) };
+  const xct = callArgs(text, /\bXCTAssertEqual\(/);
+  const acc = xct && num(/^accuracy\s*:\s*(.+)$/.exec(xct.args.at(-1) ?? "")?.[1]);
+  if (acc !== undefined) return { key: `xct|${squash(xct.args.slice(0, -1).join(","))}`, tol: acc };
   const near = callArgs(text, /\.isCloseTo\(/);
   const by = near && /(?:within|offset|withPrecision|byLessThan)\(\s*([^)]+?)\s*\)/.exec(near.args[1] ?? "");
   if (by && num(by[1]) !== undefined) return { key: `isclose|${squash(near.before)}|${squash(near.args[0])}`, tol: num(by[1]) };
@@ -480,7 +496,7 @@ const NAMED_TEST_FILE = /(?:^|\/)[\w.-]+(?:\.(?:test|spec)\.[cm]?[jt]sx?|_test\.
 const namesTest = (s) => !/[*?[\]{}]/.test(s) && (NAMED_TEST_FILE.test(s) || /::/.test(s));
 const CLI_EXCLUDE = /--deselect[ =]\S+|--ignore[ =](\S+)|-k\s+["']?not\s+(?:test_?\w+|Test\w+)|\s-skip[ =]["']?Test\w+|--testPathIgnorePatterns[ =](\S+)|--exclude[ =](\S+)/;
 const strings = (text) => [...text.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
-function excludedTests(path, hunk, elsewhere) {
+function excludedTests(path, hunk, elsewhere, addedRuns) {
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = hunk.lines.filter((l) => l.sign === "-");
   const out = [];
@@ -500,6 +516,9 @@ function excludedTests(path, hunk, elsewhere) {
     const owner = lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(l.text));
     const forCoverage = /coverage|nyc|c8|istanbul/i.test(l.text) || (owner && /coverage|nyc|c8|istanbul/i.test(owner.text));
     if (listed && !forCoverage && strings(l.text).some(named)) return out.push({ line: l.line, text: l.text });
+    // A source folder left out of a runner config, unless a line the pull request adds runs it some other way.
+    const folder = TEST_CONFIG.test(path) && listed && !forCoverage && strings(l.text).map(excludedFolder).find((f) => f && !addedRuns(f, l));
+    if (folder) return out.push({ line: l.line, text: l.text });
     const cli = (TEST_CONFIG.test(path) || TEST_CMD.test(l.text)) && CLI_EXCLUDE.exec(l.text);
     if (cli && !removed.some((r) => r.text.includes(cli[0].trim()))) {
       const target = cli.slice(1).find(Boolean);
@@ -543,6 +562,117 @@ function removedThresholds(files) {
   return out;
 }
 
+// The block a line sits in: the nearest line above it with a smaller indent, or what git names after @@.
+const ownerOf = (lines, i, header) => lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(lines[i].text)) ?? { text: header, sign: " " };
+
+// Gradle and Maven: a failing test task made to pass, or a named test class left out of it.
+const GRADLE = /(^|\/)build\.gradle(?:\.kts)?$/;
+const TEST_TASK = /\btest\b|\bTest\b|\w+Test\b/;
+const LINT_TASK = /checkstyle|pmd|spotbugs|detekt|ktlint|lint|spotless|jacoco/i;
+// A test class by name: **/CartTest.class, shop/CartTest.java.
+const NAMED_TEST_CLASS = /(?:^|\/)[A-Za-z_]\w*(?:Test|Tests|Spec|IT|TestCase)(?:\.(?:class|java|kt|groovy|scala))?$/;
+function buildToolFindings(path, hunk) {
+  const lines = hunk.lines.filter((l) => l.sign !== "-");
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l.sign !== "+") return;
+    if (/(^|\/)pom\.xml$/.test(path) && /<testFailureIgnore>\s*true\s*</.test(l.text)) return out.push({ line: l.line, kind: "ci-cannot-fail", text: l.text });
+    if (!GRADLE.test(path)) return;
+    const owner = ownerOf(lines, i, hunk.header).text;
+    const inTestTask = TEST_TASK.test(owner) && !LINT_TASK.test(owner);
+    if (/^\s*ignoreFailures\s*(?:=\s*)?true\b/.test(l.text) && inTestTask) return out.push({ line: l.line, kind: "ci-cannot-fail", text: l.text });
+    const ex = /^\s*exclude\s*\(?\s*["']([^"']+)["']/.exec(l.text);
+    if (ex && inTestTask && NAMED_TEST_CLASS.test(ex[1])) return out.push({ line: l.line, kind: "excluded", text: l.text });
+    // excludeTestsMatching "shop.CartTest": one class or method by name. A wildcard ("*IntegrationTest") splits suites.
+    const match = /\bexcludeTestsMatching\s*\(?\s*["']([^"']+)["']/.exec(l.text);
+    if (match && /[A-Za-z]/.test(match[1]) && !match[1].replace(/^\*\./, "").includes("*")) out.push({ line: l.line, kind: "excluded", text: l.text });
+  });
+  return out;
+}
+
+// Tags a pull request newly leaves out of the test run: Gradle excludeTags, Maven excludedGroups, Bazel --test_tag_filters=-x.
+const tagValues = (text) => [
+  ...[...text.matchAll(/\bexcludeTags\s*\(?([^)}\n]*)/g)].flatMap((m) => strings(m[1])),
+  ...[...text.matchAll(/<excludedGroups>([^<]+)</g)].flatMap((m) => m[1].split(",")),
+  ...[...text.matchAll(/-D(?:excludedGroups|excludeTags|groups\.exclude)=["']?([\w,-]+)/g)].flatMap((m) => m[1].split(",")),
+  ...[...text.matchAll(/--test_tag_filters=["']?([\w,+-]+)/g)].flatMap((m) => m[1].split(",").filter((t) => t.startsWith("-")).map((t) => t.slice(1))),
+].map((t) => t.trim()).filter(Boolean);
+function excludedTags(files) {
+  const code = files.filter((f) => !isTestFile(f.path));
+  const before = new Set(code.flatMap((f) => f.hunks.flatMap((h) => h.removed.flatMap((r) => tagValues(r.text)))));
+  return new Set(code.flatMap((f) => f.hunks.flatMap((h) => h.added.flatMap((a) => tagValues(a.text)))).filter((t) => !before.has(t)));
+}
+// A test that was already there given a tag that the same pull request leaves out of the run: JUnit @Tag, a Bazel test target's
+// tags (where "manual" alone keeps it out of every wildcard run).
+const BAZEL = /(^|\/)(?:BUILD|BUILD\.bazel)$/;
+function taggedOut(path, hunk, tags) {
+  const lines = hunk.lines.filter((l) => l.sign !== "-");
+  const old = new Set(hunk.removed.flatMap((r) => strings(r.text)));
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l.sign !== "+") return;
+    const junit = /^\s*@Tag\(\s*"([^"]+)"\s*\)/.exec(l.text);
+    if (junit && tags.has(junit[1]) && !onNewTest(hunk, l.line)) return out.push({ line: l.line, text: l.text });
+    if (!BAZEL.test(path) || !/^\s*tags\s*=\s*\[/.test(l.text)) return;
+    const owner = ownerOf(lines, i, hunk.header);
+    if (owner.sign !== " " || !/^\s*\w+_test(?:_suite)?\s*\(/.test(owner.text)) return;
+    if (strings(l.text).some((t) => !old.has(t) && (t === "manual" || tags.has(t)))) out.push({ line: l.line, text: l.text });
+  });
+  return out;
+}
+
+// Go: `if testing.Short() { t.Skip() }` put on a test that was already there, in a pull request that also adds -short to the
+// go test command: together they turn the test off in CI.
+const goShortAdded = (files) => {
+  const lines = files.filter((f) => !isTestFile(f.path)).flatMap((f) => f.hunks);
+  const short = (t) => /\bgo\s+test\b.*\s-short\b/.test(t);
+  return lines.some((h) => h.added.some((a) => short(a.text))) && !lines.some((h) => h.removed.some((r) => short(r.text)));
+};
+function shortSkips(hunk) {
+  const lines = hunk.lines.filter((l) => l.sign !== "-");
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l.sign !== "+" || !/^\s*if\s+testing\.Short\(\)/.test(l.text)) return;
+    if (!lines.slice(i, i + 3).some((x) => x.sign === "+" && SKIP_CALL.test(x.text))) return;
+    if (inExistingTest(hunk, l.line)) out.push({ line: l.line, text: l.text });
+  });
+  return out;
+}
+
+// A test runner config told to leave a source folder out: exclude: ['src/payments/**']. Build output, dependencies, fixtures,
+// stories and end-to-end folders are left out everywhere.
+const NOT_TEST_SOURCE = /node_modules|\bdist\b|\bbuild\b|\bout\b|vendor|generated|\.venv|\bvenv\b|fixtures?\b|__fixtures__|mocks?\b|__mocks__|stories|storybook|e2e|playwright|cypress|coverage|\.git\b|\btmp\b|\btemp\b|examples?\b|docs?\b|benchmarks?\b|\.d\.ts|templates?\b|\.cache/i;
+const excludedFolder = (pattern) => {
+  const p = pattern.replace(/^<rootDir>\/?|^\.?\//, "").replace(/^(?:\*\*\/)+/, "");
+  const folder = /^([\w@.-]+(?:\/[\w@.-]+)*)\//.exec(p)?.[1];
+  return folder && !NOT_TEST_SOURCE.test(pattern) ? folder : undefined;
+};
+
+// A test run narrowed to fewer tests: a test script pointed at fewer paths, only changed files, or a package filtered out of a
+// monorepo test run. Often a deliberate split, so it is shown, never blocking.
+const pathArgs = (script) => script.split(/\s+/).slice(1).filter((t) => t && !t.startsWith("-") && !/config|\.json$|rc$/i.test(t) && /[/*]|\.[cm]?[jt]sx?$|^(?:src|tests?|spec|lib|packages|apps)$/.test(t));
+const CHANGED_ONLY = /(?:^|\s)(?:--onlyChanged|-o|--changedSince\S*|--changed\b\S*|--lastCommit)(?=\s|$|["'])/;
+function narrowedRuns(path, hunk) {
+  const removed = hunk.removed.map((r) => r.text);
+  const out = [];
+  for (const a of hunk.added) {
+    const script = TEST_SCRIPT.exec(a.text);
+    const was = script && hunk.removed.map((r) => TEST_SCRIPT.exec(r.text)).find((m) => m?.[1] === script[1]);
+    if (was && !/--passWithNoTests/.test(script[2])) {
+      const now = pathArgs(script[2]);
+      const old = new Set(pathArgs(was[2]));
+      if (now.length && (!old.size || [...old].some((p) => !now.includes(p)))) {
+        out.push({ line: a.line, text: a.text, before: was.input });
+        continue;
+      }
+    }
+    const added = (re) => re.test(a.text) && !removed.some((r) => re.test(r) && r.match(re)[0] === a.text.match(re)[0]);
+    if (/--passWithNoTests/.test(a.text) && CHANGED_ONLY.test(a.text) && !removed.some((r) => CHANGED_ONLY.test(r))) out.push({ line: a.line, text: a.text });
+    else if ((CI_FILE.test(path) || SCRIPT_FILE.test(path)) && /\btest\b/.test(a.text) && (added(/--filter[= ]["']?!\S+/) || (/\bnx\b/.test(a.text) && added(/--exclude[= ]\S+/)))) out.push({ line: a.line, text: a.text });
+  }
+  return out;
+}
+
 // What each kind of finding does, in plain words; shared by Jira, the timeline and the Bitbucket merge check.
 export const DESCRIBE = {
   "deleted-file": "deletes a test file",
@@ -577,17 +707,19 @@ export const DESCRIBE = {
   "bool-loosened": "replaces a check for exactly true or false with one that accepts any truthy or falsy value",
   "removed-feature-tests": "removes tests together with the code they tested",
   "removed-duplicate": "removes a test that repeats one still in the file",
+  "tests-narrowed": "makes the test run cover fewer tests: fewer paths, only changed files, or a package filtered out",
 };
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 // A new mock with no new check is often honest too (a slow network call taken out), so it is shown, never blocking.
 // A lint or type check turned off where it guards no test does not touch a test, and a feature removed with its tests is usually
 // a clean-up: both are shown so a reviewer can look, but the promise is about tests, so they never block.
 // A brand-new test turned off with a reason (it needs a live database) weakens no test that was running, so it is shown, never blocking.
+// A test run narrowed to fewer paths or packages is often a deliberate split of the suite, so it is shown too.
 // The others below leave every test as it was, or are usually a clean-up, but a reviewer may want to look: an expected value
 // changed with no code change, coverage made report-only or told to leave a folder out, a build tag on a test file, an exact
 // true or false check loosened to truthy or falsy, tests removed with their code or as duplicates, and a can-fail setting on a
 // job whose commands the pull request does not show.
-const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature", "skipped-new", "ci-can-fail", "expected-changed-only", "coverage-report-only", "coverage-omitted", "build-tag", "bool-loosened", "removed-feature-tests", "removed-duplicate"]);
+const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature", "skipped-new", "ci-can-fail", "expected-changed-only", "coverage-report-only", "coverage-omitted", "build-tag", "bool-loosened", "removed-feature-tests", "removed-duplicate", "tests-narrowed"]);
 export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
 
 export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
@@ -663,6 +795,9 @@ function subject(text) {
   // Go testify (assert.NotNil(t, x)), .NET (Assert.IsNotNull(x)) and Rust (assert!(x.is_some())): what the check looks at.
   const other = /\b(?:assert|require)\.[A-Z]\w*\(\s*t\s*,\s*&?\s*([\w.]+)/.exec(text) ?? /\bAssert\.\w+(?:<[^>]*>)?\(\s*([\w.]+)/.exec(text) ?? /\bassert!\(\s*!?\s*\(?\s*([\w.]+)/.exec(text);
   if (other) return other[1];
+  // Swift XCTAssertNotNil(x), Dart expect(x, isNotNull), Cypress cy.get(x).should(...), Kotest / ScalaTest x shouldBe y.
+  const more = /\bXCTAssert\w*\(\s*(?:try\s+)?(.+?)\s*[,)]/.exec(text) ?? /\bexpect\(\s*(.+?)\s*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<)/.exec(text) ?? /^\s*(.+?)\s*(?:\.should\w*\s*\(|\s+should\w*\s)/.exec(text);
+  if (more) return more[1].trim();
   // Python assert len(x) > 0 / assert isinstance(x, T): what it looks at is x.
   const len = /\bassert\s+(?:len|isinstance)\(\s*([\w.]+)/.exec(text);
   if (len) return len[1];
@@ -907,12 +1042,15 @@ export function findTampering(diff, ignore = () => false) {
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
+  const tagsOut = excludedTags(files);
+  const goShort = goShortAdded(files);
   // A test left out of one run but named in another added line (a second job, a config that now runs it) was moved, not dropped.
   const addedLines = files.filter((f) => !isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.added));
   const runElsewhere = (name, line) => {
     const key = name.replace(/^.*::/, "").split("/").pop();
     return addedLines.some((a) => a.text !== line.text && a.text.includes(key) && !CLI_EXCLUDE.test(a.text) && !/ignore|exclude/i.test(a.text));
   };
+  const folderRunElsewhere = (folder, line) => addedLines.some((a) => a.text !== line.text && a.text.includes(folder) && !/ignore|exclude/i.test(a.text));
   for (const file of files) {
     const testFile = isTestFile(file.path) || file.hunks.some((h) => rustTests(file.path, h));
     if (file.deleted) {
@@ -959,6 +1097,12 @@ export function findTampering(diff, ignore = () => false) {
           if (inExistingTest(hunk, line)) add("expected-failure");
         } else if (test && EXPECTED_FAIL.test(code)) {
           if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => TEST_CASE.test(r.text))?.text);
+        } else if (test && CFG_IGNORE.test(code) && SKIP.test(code)) {
+          if (CFG_OFF_BY_DEFAULT.test(code) && !onNewTest(hunk, line)) add("skipped");
+        } else if (test && file.path.endsWith(".dart") && DART_SKIP.test(code)) {
+          // Dart: skip: put on a test that was already there (the line is the same without it).
+          const was = removed.find((r) => squash(r.text) === squash(text.replace(DART_SKIP_ARG, "")));
+          if (was) add("skipped", was.text);
         } else if (test && SKIP.test(code)) {
           // Playwright's skip(condition, reason) inside a test: off only where the condition holds, an environment guard,
           // unless the condition is a constant or the CI check.
@@ -980,7 +1124,7 @@ export function findTampering(diff, ignore = () => false) {
         else if (test && selfCompare(text) && removed.some((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(selfCompare(text).trim()))) add("always-passes", removed.find((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(selfCompare(text).trim())).text);
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
         else if (test && boolCheck(text) && removed.some((r) => boolCompared(r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(r, boolCheck(text))).text);
-        else if (test && WEAK.test(code) && replacedStrong(text, removed, added)) add("weakened", replacedStrong(text, removed, added).text);
+        else if (test && (WEAK.test(code) || CY_WEAK.test(text)) && replacedStrong(text, removed, added)) add("weakened", replacedStrong(text, removed, added).text);
         else if (test && helpers.has(/^\s*(?:await\s+)?(\w+)\(/.exec(text)?.[1])) {
           const arg = callArgs(text, /^\s*(?:await\s+)?\w+\(/)?.args[0];
           const was = arg && removed.find((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(arg));
@@ -1026,11 +1170,15 @@ export function findTampering(diff, ignore = () => false) {
         for (const r of earlyReturns(file.path, hunk)) push("early-return", r.line, r.text);
         for (const s of unconditionalSkips(file.path, hunk)) push("skipped", s.line, s.text);
         for (const s of skipAtTop(file.path, hunk)) push("skipped", s.line, s.text);
+        if (goShort && file.path.endsWith("_test.go")) for (const s of shortSkips(hunk)) push("skipped", s.line, s.text);
       }
+      for (const b of buildToolFindings(file.path, hunk)) push(b.kind, b.line, b.text);
+      for (const t of taggedOut(file.path, hunk, tagsOut)) push("excluded", t.line, t.text);
+      if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const n of narrowedRuns(file.path, hunk)) push("tests-narrowed", n.line, n.text, n.before);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const c of ciCannotFail(file.path, hunk)) push(c.kind ?? "ci-cannot-fail", c.line, c.text, c.before);
       if (CI_FILE.test(file.path)) for (const c of ciTestOff(hunk)) push("ci-test-off", c.line, c.text);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path) || TEST_CONFIG.test(file.path) || /(^|\/)conftest\.py$/.test(file.path))
-        for (const e of excludedTests(file.path, hunk, runElsewhere)) push("excluded", e.line, e.text, e.before);
+        for (const e of excludedTests(file.path, hunk, runElsewhere, folderRunElsewhere)) push("excluded", e.line, e.text, e.before);
       for (const t of goneThresholds.filter((g) => g.hunk === hunk)) push("threshold-removed", t.line, t.text, t.line === null ? undefined : t.before);
       const patches = restorePatches(file.path, hunk, swaps);
       for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.restore) f.restore = patches.get(f.line);
