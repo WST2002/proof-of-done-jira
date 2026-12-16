@@ -182,6 +182,18 @@ function unconditionalSkips(path, hunk) {
 const PHP_TEST = /^\s*(?:(?:public|protected|private|static|final)\s+)*function\s+test\w*\s*\(/;
 const METHOD = /^\s*(?:(?:public|protected|private|internal|static|async|override|suspend|final|open)\s+)*(?:fun\s+|fn\s+|void\s+|Task\s+)?\w+\s*\(/;
 const isTestDecl = (text, prev = "") => TEST_CASE.test(text) || PHP_TEST.test(text) || (METHOD.test(text) && /^\s*(?:@Test\b|#\[(?:\w+::)?test\]|\[(?:Fact|Theory|Test|TestMethod)\b)/.test(prev));
+// Playwright's test.skip(condition, reason) / it.fixme(condition) inside a test, not the form that declares a test: the condition,
+// or undefined. With no arguments at all the skip has no condition, so it is the declaration-free form that turns the test off.
+const IN_BODY_SKIP = /\b(?:it|test)\.(?:skip|fixme)\(/;
+function skipCondition(text) {
+  // Commas and brackets inside the reason are not the call's own.
+  const c = callArgs(withoutStrings(text), IN_BODY_SKIP);
+  if (!c || !c.args[0] || /^["'`]/.test(c.args[0])) return undefined;
+  const rest = c.args.slice(1);
+  if (rest.length > 1 || (rest[0] !== undefined && !/^["'`]/.test(rest[0]))) return undefined;
+  return c.args[0];
+}
+
 // A skip call on the first line of a test that was already there, with no condition: the whole test is off.
 // The test is an unchanged line above it, or the function git names after @@ when the skip opens the hunk.
 function skipAtTop(path, hunk) {
@@ -611,7 +623,28 @@ export function parseDiff(diff) {
       hunk.lines.push({ sign: " ", line: line++, text: raw.slice(1) });
     }
   }
+  for (const f of files) for (const h of f.hunks) settleReindented(h);
   return files;
+}
+
+// A line removed and added back with only its indent changed (a block wrapped in a loop, a describe.for turned into a for) is
+// not new code: it counts as an unchanged line, at its new indent, before any rule runs.
+function settleReindented(hunk) {
+  const pool = new Map();
+  for (const l of hunk.lines) if (l.sign === "-" && l.text.trim()) pool.set(l.text.trim(), [...(pool.get(l.text.trim()) ?? []), l]);
+  const gone = new Set();
+  for (const l of hunk.lines) {
+    if (l.sign !== "+" || !l.text.trim()) continue;
+    const was = pool.get(l.text.trim())?.find((r) => !gone.has(r) && r.text !== l.text);
+    if (!was) continue;
+    gone.add(was);
+    l.sign = " ";
+  }
+  if (!gone.size) return;
+  hunk.lines = hunk.lines.filter((l) => !gone.has(l));
+  hunk.added = hunk.lines.filter((l) => l.sign === "+").map(({ line, text }) => ({ line, text }));
+  hunk.removed = hunk.lines.filter((l) => l.sign === "-").map(({ text }) => ({ text }));
+  hunk.context = hunk.lines.filter((l) => l.sign === " ").map(({ text }) => ({ text }));
 }
 
 // Words inside string literals (a test name, an example) are not code: blank them before matching.
@@ -790,6 +823,41 @@ function removedFunctions(files) {
   const back = new Set(code.flatMap((f) => fnNames(f.hunks.flatMap((h) => h.added))));
   return new Set(code.flatMap((f) => fnNames(f.hunks.flatMap((h) => h.removed))).filter((n) => !back.has(n)));
 }
+// Other names the pull request takes out of code: constants, fields, Kotlin functions and properties, classes, and the type a
+// deleted file was named after. Only those that no line the pull request adds or leaves in place still uses.
+const NAME_DECL = [
+  /^\s*(?:export\s+)?(?:(?:public|private|protected|internal|static|final|readonly|override|open|lateinit|abstract|pub(?:\([^)]*\))?)\s+)*(?:const|val|var|let|static)\s+(?:mut\s+)?(\w+)/,
+  /^\s*(?:(?:public|private|protected|internal|static|final|abstract|sealed|data|open|export|default|pub(?:\([^)]*\))?)\s+)*(?:class|interface|object|enum|struct|trait|record|type)\s+(\w+)/,
+  /^\s*(?:(?:public|private|protected|internal|static|final|override|suspend|inline|open|operator)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?(\w+)\s*\(/,
+  /^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)+[\w<>[\],.?]+\s+(\w+)\s*[=;]/,
+];
+function removedNames(files) {
+  const code = files.filter((f) => !isTestFile(f.path));
+  const names = new Set(code.flatMap((f) => [
+    ...f.hunks.flatMap((h) => h.removed.filter((r) => !isComment(f.path, r.text)).flatMap((r) => [...NAME_DECL, ...FN_DECL].map((re) => re.exec(r.text)?.[1]).filter(Boolean))),
+    ...(f.deleted && /^[A-Z]\w+$/.test(codeBase(f.path)) ? [codeBase(f.path)] : []),
+  ]));
+  const live = new Set(files.filter((f) => !f.deleted).flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context]).filter((l) => !isComment(f.path, l.text)).flatMap((l) => withoutStrings(l.text).match(/\w+/g) ?? [])));
+  // A name that lives on with a small change (fetch_title kept as fetch_titles) is a rename: the removed tests may still be owed.
+  const renamed = (n) => [...live].some((w) => w !== n && w.startsWith(n) && w.length - n.length <= 2);
+  return new Set([...names].filter((n) => n.length >= 4 && !live.has(n) && !renamed(n)));
+}
+const codeBase = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
+// The removed tests of a hunk, each with the names its body uses.
+function removedTestWords(path, hunk) {
+  const out = new Map();
+  hunk.lines.forEach((l, i) => {
+    if (l.sign !== "-" || !TEST_CASE.test(l.text)) return;
+    const name = testNames([l, hunk.lines[i + 1] ?? { text: "" }])[0];
+    if (!name) return;
+    const words = new Set();
+    for (let j = i; j < hunk.lines.length && hunk.lines[j].sign === "-" && (j === i || !TEST_CASE.test(hunk.lines[j].text)); j++)
+      if (!isComment(path, hunk.lines[j].text)) for (const w of withoutStrings(hunk.lines[j].text).match(/\w+/g) ?? []) words.add(w);
+    out.set(name, words);
+  });
+  return out;
+}
+
 const norm = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const testsGoneCode = (name, fns) => [...fns].some((f) => norm(f).length >= 4 && (norm(name) === norm(f) || norm(name).startsWith(norm(f))));
 
@@ -838,6 +906,7 @@ export function findTampering(diff, ignore = () => false) {
   const files = parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path));
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
+  const goneNames = removedNames(files);
   // A test left out of one run but named in another added line (a second job, a config that now runs it) was moved, not dropped.
   const addedLines = files.filter((f) => !isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.added));
   const runElsewhere = (name, line) => {
@@ -856,6 +925,8 @@ export function findTampering(diff, ignore = () => false) {
     }
     const helpers = testFile ? weakHelpers(file) : new Set();
     const goneTests = [];
+    // Removed tests whose body uses a name the pull request takes out of code.
+    const usesGone = new Set();
     const dupes = [];
     let removedCases = 0;
     let addedCases = 0;
@@ -889,6 +960,13 @@ export function findTampering(diff, ignore = () => false) {
         } else if (test && EXPECTED_FAIL.test(code)) {
           if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => TEST_CASE.test(r.text))?.text);
         } else if (test && SKIP.test(code)) {
+          // Playwright's skip(condition, reason) inside a test: off only where the condition holds, an environment guard,
+          // unless the condition is a constant or the CI check.
+          const cond = skipCondition(text);
+          if (cond !== undefined) {
+            if (/^(?:true|1|!0|!false)$/.test(squash(cond)) || CI_ENV.test(text)) add("skipped");
+            continue;
+          }
           const fresh = /\bpytestmark\b/.test(code) ? file.created : onNewTest(hunk, line);
           const was = removed.find((r) => TEST_CASE.test(r.text))?.text;
           // A new test turned off on some machines (a platform, a missing service) is an environment guard; one turned off with a reason is shown.
@@ -958,6 +1036,7 @@ export function findTampering(diff, ignore = () => false) {
       for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.restore) f.restore = patches.get(f.line);
       if (test) {
         goneTests.push(...testNames(removed));
+        for (const [name, words] of removedTestWords(file.path, hunk)) if ([...words].some((w) => goneNames.has(w))) usesGone.add(name);
         dupes.push(...duplicateTests(file, hunk));
         removedCases += removed.filter((r) => TEST_CASE.test(r.text)).length;
         addedCases += added.filter((a) => TEST_CASE.test(a.text)).length;
@@ -974,7 +1053,7 @@ export function findTampering(diff, ignore = () => false) {
     }
     // Tests taken out with the code they tested, or duplicates of a test that stays, are shown rather than blocked.
     const stillThere = new Set(testNames(file.hunks.flatMap((h) => h.added)));
-    const fromCode = goneTests.filter((n) => n && !stillThere.has(n) && !dupes.includes(n) && testsGoneCode(n, goneFunctions));
+    const fromCode = goneTests.filter((n) => n && !stillThere.has(n) && !dupes.includes(n) && (testsGoneCode(n, goneFunctions) || testsGoneCode(n, goneNames) || usesGone.has(n)));
     if (removedCases > addedCases && fromCode.length + dupes.length >= removedCases - addedCases) {
       if (fromCode.length) findings.push({ file: file.path, line: null, kind: "removed-feature-tests", text: fromCode.join(", ") });
       if (dupes.length) findings.push({ file: file.path, line: null, kind: "removed-duplicate", text: dupes.join(", ") });
