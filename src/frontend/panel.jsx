@@ -124,7 +124,7 @@ function Override({ onDone }) {
     <Stack space="space.075">
       <Text>Why is this work done anyway? The reason is posted on the work item with your name.</Text>
       <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: rounding change approved by finance, see FIN-12" />
-      <Inline space="space.100">
+      <Inline space="space.100" shouldWrap>
         <Button appearance="warning" onClick={send} isDisabled={busy}>
           {busy ? "Saving…" : "Override with this reason"}
         </Button>

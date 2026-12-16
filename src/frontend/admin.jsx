@@ -49,7 +49,7 @@ function Setup() {
   const changes = preview?.plans?.flatMap((p) => p.changes.map((c) => ({ ...c, workflow: p.workflow }))) ?? [];
   return (
     <Stack space="space.150">
-      <Strong>Turn it on for a project</Strong>
+      <Strong>Step 2: Turn it on for a project</Strong>
       <Text>Choose a project to preview the change:</Text>
       <Inline space="space.100" shouldWrap>
         {projects.map((p) => (
@@ -73,7 +73,7 @@ function Setup() {
                 • {c.workflow}: the "{c.transition}" transition (to {c.to}) gets the {c.add.join(" and ")}.
               </Text>
             ))}
-            <Inline space="space.100">
+            <Inline space="space.100" shouldWrap>
               <Button appearance="primary" onClick={apply} isDisabled={busy}>
                 Apply
               </Button>
@@ -110,7 +110,7 @@ function Overview() {
           </Text>
         ))
       ) : (
-        <Text>No work item was checked yet. Turn it on for a project below, then open a work item or move it to Done.</Text>
+        <Text>No work item was checked yet. Turn it on for a project in Step 2 above, then open a work item or move it to Done.</Text>
       )}
       <HelperMessage>Each project's sidebar has a Proof of Done page with every block, catch and override.</HelperMessage>
     </Stack>
@@ -177,6 +177,10 @@ function Admin() {
   return (
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
+      <SectionMessage appearance="discovery" title="See it work with no setup">
+        <Text>Create a company-managed Jira project with the key DEMO and work items DEMO-1 to DEMO-4. DEMO reads a public demo repository, so open DEMO-2 to see a blocked one right away. Then turn it on for DEMO below to block Done.</Text>
+      </SectionMessage>
+      <Strong>Step 1: Connect your repositories</Strong>
 
       <Stack space="space.100">
         <Label labelFor="repos">Repositories</Label>
@@ -227,7 +231,7 @@ function Admin() {
         <HelperMessage>Needed for private Bitbucket repositories. Read access to pull requests and repositories is enough. Stored encrypted and never shown again.</HelperMessage>
       </Stack>
 
-      <Inline space="space.100">
+      <Inline space="space.100" shouldWrap>
         <Button appearance="primary" onClick={() => save(false)} isDisabled={busy}>
           Save
         </Button>
