@@ -1,7 +1,7 @@
 // Project page: one place for a team lead to see what Proof of Done blocked, which test shortcuts it caught,
 // and who overrode a block and why. It reads the result each check saved on the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { xcss, Box, Button, DonutChart, DynamicTable, Heading, Inline, Link, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, User } from "@forge/react";
+import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Spinner, Stack, Strong, Text, User } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -78,7 +78,7 @@ function Dashboard() {
       <Inline space="space.200" shouldWrap alignBlock="stretch">
         {split.length ? (
           <Box padding="space.200" backgroundColor="elevation.surface.raised" xcss={CHART}>
-            <DonutChart data={split} colorAccessor="result" valueAccessor="count" labelAccessor="result" title="Results of the last checks" height={300} showMarkLabels showBorder={false} hideMenu colorPalette={split.map((r) => ({ key: r.result, value: r.color }))} />
+            <PieChart data={split} colorAccessor="result" valueAccessor="count" labelAccessor="result" title="Results of the last checks" height={300} showMarkLabels showBorder={false} hideMenu colorPalette={split.map((r) => ({ key: r.result, value: r.color }))} />
           </Box>
         ) : null}
         <Box padding="space.200" backgroundColor="elevation.surface.raised" xcss={PANEL}>
