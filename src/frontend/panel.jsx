@@ -46,7 +46,7 @@ function Evidence({ items, url }) {
                 <Text>
                   <Strong>Restore this check:</Strong> this patch puts the exact line back. Make sure the old value is still what the work item asks for.
                 </Text>
-                <CodeBlock language="diff" text={e.restore} showLineNumbers={false} />
+                <CodeBlock language="diff" text={e.restore} showLineNumbers={false} shouldWrapLongLines />
               </Stack>
             ) : null}
             {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
