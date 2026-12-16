@@ -1,8 +1,9 @@
 // Forge entry points. The workflow validator, the Rovo agent action and the work item panel all share one check.
-import api, { route } from "@forge/api";
+import api, { route, webTrigger } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import resolverModule from "@forge/resolver";
-import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } from "./lib/github.js";
+import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess, pullRequestDiff } from "./lib/github.js";
+import { githubMergeCheck as answerGithubMergeCheck, GITHUB_WORKFLOW } from "./lib/mergecheck.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
 import { planSetup } from "./lib/setup.js";
@@ -369,4 +370,14 @@ resolver.define("applySetup", admin(async ({ payload }) => {
   }
 }));
 
+// GitHub before merge: the settings page gives an admin the web trigger URL and the workflow that calls it.
+resolver.define("githubMergeCheckSetup", admin(async () => ({ ok: true, url: await webTrigger.getUrl("github-merge-check"), workflow: GITHUB_WORKFLOW })));
+
 export const handler = resolver.getDefinitions();
+
+// Web trigger: a GitHub Action posts {"repo":"owner/name","pr":12} and fails its check when the answer's success is false.
+export async function githubMergeCheck(request) {
+  const { config, token } = await settings();
+  const { status, result } = await answerGithubMergeCheck({ body: request.body, config, readDiff: (repo, number) => pullRequestDiff({ fetch: api.fetch, token, repo, number }) });
+  return { statusCode: status, headers: { "Content-Type": ["application/json"] }, body: JSON.stringify(result) };
+}
