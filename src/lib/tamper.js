@@ -4,7 +4,7 @@ import { notOnPullRequests, pipedTests } from "./ci.js";
 import { CI_ENV, conftestFindings, guardFindings, inLoop, isSetupFile, onlyLogs, testOnlyPaths } from "./guards.js";
 import { fewerInlineCases, tableRows } from "./rows.js";
 import { weakerChecks } from "./strength.js";
-import { ANNOTATION, after, before, testChanges, testsIn } from "./tests.js";
+import { ANNOTATION, after, before, testChanges } from "./tests.js";
 import { langOf, patternsFor } from "./patterns.js";
 import { HASH_COMMENTS, blockAfter, callArgs, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
 
@@ -91,7 +91,6 @@ const PY_EXCEPT = /^\s*except\b[^:]*:\s*$/;
 const dropsError = (code, next) => SWALLOW.test(code) || (PY_EXCEPT.test(code) && /^\s*pass\s*$/.test(next)) || (OPEN_CATCH.test(code) && /^\s*\}\s*$/.test(next));
 // A catch whose body opens at the end of the line: empty when the next line only closes it.
 const OPEN_CATCH = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/;
-
 
 // A new try or if wrapped around assertions: a try whose catch drops the failure, or an if that lets an existing check stop running.
 const OPEN_TRY = /^\s*try\s*(?:\{|:)\s*$/;
@@ -297,7 +296,6 @@ function onNewTest(hunk, line) {
   while (k >= 0 && ANNOTATION.test(lines[k].text)) k--;
   return j < lines.length && lines.slice(k + 1, j + 1).every(isNew);
 }
-
 
 // A check that compares a value with itself, so it passes whatever the code does: expect(x).toBe(x), assertEquals(x, x), assert x == x.
 // Returns the value compared.
@@ -766,7 +764,6 @@ function settleReindented(hunk) {
   setLines(hunk, hunk.lines.filter((l) => !gone.has(l)));
 }
 
-
 // What a weak assertion checks: expect(X).toBeDefined() -> X, assert.ok(X) / assert(X) -> X, Python assert X -> X.
 function subject(text) {
   const jest = /expect\(\s*(.+?)\s*\)\s*\.(?:not[._])?to/.exec(text);
@@ -821,7 +818,6 @@ function restorePatches(path, hunk, swaps) {
   }
   return patches;
 }
-
 
 // The name of the code a test file checks: test_cart.py, cart_test.go, cart.test.ts, cart.spec.ts, CartTest.java -> cart.
 const SAMPLES = /(^|\/)(?:samples?|fixtures?|cases|testdata|test-data|snapshots?|__snapshots__)\//i;
