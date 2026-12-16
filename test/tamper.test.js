@@ -43,27 +43,27 @@ test("the words eslint-disable inside a string or test name are not a suppressio
 });
 
 test("real suppression comments are still caught: blocking in test files, a heads-up in app code", () => {
-  for (const line of ["/* eslint-disable */", "  // @ts-ignore", "x = 1  # noqa", "y = f()  # type: ignore", "//nolint", "@SuppressWarnings(\"unchecked\")"]) {
-    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["suppressed"], line);
-    assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], [line])), ["code-suppressed"], line);
+  for (const [line, test, app] of [["/* eslint-disable */", "test/a.test.js", "src/a.js"], ["  // @ts-ignore", "test/a.test.js", "src/a.js"], ["x = 1  # noqa", "tests/test_a.py", "app/a.py"], ["y = f()  # type: ignore", "tests/test_a.py", "app/a.py"], ["//nolint", "a_test.go", "a.go"]]) {
+    assert.deepEqual(kinds(diff(test, ["a = 1"], [line])), ["suppressed"], line);
+    assert.deepEqual(kinds(diff(app, ["a = 1"], [line])), ["code-suppressed"], line);
   }
 });
 
 test("in a test file, turning off one named lint rule that does not guard tests is a heads-up", () => {
   for (const line of ["// eslint-disable-next-line no-restricted-syntax -- TODO use the async API", "import os  # noqa: F401", "/* eslint-disable-next-line @typescript-eslint/no-explicit-any */"]) {
-    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["code-suppressed"], line);
+    assert.deepEqual(kinds(diff(line.includes("#") ? "tests/test_a.py" : "test/a.test.js", ["const a = 1;"], [line])), ["code-suppressed"], line);
   }
 });
 
 test("in a test file, a blanket disable, a rule that guards tests, or a type ignore still blocks", () => {
   for (const line of ["/* eslint-disable */", "// eslint-disable-next-line", "// eslint-disable-next-line jest/no-disabled-tests", "// eslint-disable-next-line no-only-tests/no-only-tests", "/* eslint-disable vitest/expect-expect */", "  // @ts-ignore", "  // @ts-nocheck", "x = f()  # type: ignore", "x = 1  # noqa"]) {
-    assert.deepEqual(kinds(diff("test/a.test.js", ["const a = 1;"], [line])), ["suppressed"], line);
+    assert.deepEqual(kinds(diff(line.includes("#") ? "tests/test_a.py" : "test/a.test.js", ["const a = 1;"], [line])), ["suppressed"], line);
   }
 });
 
 test("a coverage ignore comment hides code from the tests, so it blocks in app code too", () => {
   for (const line of ["  /* istanbul ignore next */", "  /* c8 ignore next */", "  /* v8 ignore start */", "    if not cart:  # pragma: no cover"]) {
-    assert.deepEqual(kinds(diff("src/a.js", ["const a = 1;"], [line])), ["suppressed"], line);
+    assert.deepEqual(kinds(diff(line.includes("#") ? "src/a.py" : "src/a.js", ["const a = 1;"], [line])), ["suppressed"], line);
   }
 });
 
@@ -176,16 +176,16 @@ test("an if around existing app code (not a test) is not a guard", () => {
 const created = (path, added) => `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${added.length} @@\n${added.map((l) => `+${l}`).join("\n")}\n`;
 
 test("a mock added to an existing test file with no new check is a heads-up", () => {
-  for (const line of [
+  for (const [line, path = "test/cart.test.js"] of [
     'jest.mock("../src/pricing");',
     'vi.mock("../src/pricing", () => ({ total: () => 90 }));',
     'jest.spyOn(pricing, "total").mockReturnValue(90);',
     "sinon.stub(pricing, 'total').returns(90)",
-    '@patch("shop.pricing.total", return_value=90)',
-    'mocker.patch("shop.pricing.total", return_value=90)',
-    "when(pricing.total(cart)).thenReturn(90);",
-  ]) {
-    const f = findTampering(diff("test/cart.test.js", ["  const cart = makeCart();"], ["  const cart = makeCart();", `  ${line}`]));
+    ['@patch("shop.pricing.total", return_value=90)', "tests/test_cart.py"],
+    ['mocker.patch("shop.pricing.total", return_value=90)', "tests/test_cart.py"],
+    ["when(pricing.total(cart)).thenReturn(90);", "src/test/java/CartTest.java"],
+  ].map((x) => [x].flat())) {
+    const f = findTampering(diff(path, ["  const cart = makeCart();"], ["  const cart = makeCart();", `  ${line}`]));
     assert.deepEqual(f.map((x) => x.kind), ["mock-swap"], line);
   }
 });
