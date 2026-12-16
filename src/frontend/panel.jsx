@@ -24,7 +24,7 @@ function Evidence({ items, url }) {
   return (
     <Stack space="space.100">
       {items.map((e, i) => (
-        <Box key={i} padding="space.100" backgroundColor="color.background.danger.subtle">
+        <Box key={i} padding="space.100" backgroundColor="color.background.accent.red.subtlest">
           <Stack space="space.050">
             <Text>
               <Strong>{`${e.file}${e.line ? `:${e.line}` : ""}`}</Strong> {e.says}
