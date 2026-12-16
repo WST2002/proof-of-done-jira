@@ -3,6 +3,22 @@ import React, { useEffect, useState } from "react";
 import ForgeReconciler, { Button, Code, ErrorMessage, HelperMessage, Inline, Label, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
+// What to do right after setup, so the first check is one step away.
+function TryIt({ project }) {
+  return (
+    <Stack space="space.050">
+      <Strong>Try it now</Strong>
+      <Text>{`1. Open a ${project} work item whose key is in a pull request's title or branch name.`}</Text>
+      <Text>2. The Proof of Done panel on the work item shows what is missing, with file, line and the patch to restore a weakened test. Press Check again after a change.</Text>
+      <Text>3. Move it to Done: it moves only if every check passes.</Text>
+      <Text>
+        {"4. Or ask the Proof of Done agent in Rovo: "}
+        <Code>{`Is ${project}-1 really done?`}</Code>
+      </Text>
+    </Stack>
+  );
+}
+
 // Preview, then apply: the validator and condition on the chosen project's transitions into Done.
 function Setup() {
   const [projects, setProjects] = useState([]);
@@ -65,7 +81,11 @@ function Setup() {
           </Stack>
         </SectionMessage>
       ) : null}
-      {preview?.ok && !preview.teamManaged && !changes.length && preview.plans.length ? <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`} /> : null}
+      {preview?.ok && !preview.teamManaged && !changes.length && preview.plans.length ? (
+        <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`}>
+          <TryIt project={preview.project} />
+        </SectionMessage>
+      ) : null}
       {result && !result.ok ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{result.message}</Text></SectionMessage> : null}
     </Stack>
   );
