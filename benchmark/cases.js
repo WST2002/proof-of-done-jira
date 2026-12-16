@@ -95,6 +95,7 @@ const headsUp = [
   ["@ts-ignore added in app code", file("src/cart.ts", ["  return lines.reduce(add, 0);"], ["  // @ts-ignore", "  return lines.reduce(add, 0);"])],
   ["mock added to an existing test with no new check", file("test/cart.test.js", ["  const cart = makeCart();"], ["  const cart = makeCart();", "  jest.spyOn(pricing, 'total').mockReturnValue(90);"])],
   ["error caught and dropped in app code", file("src/save.js", ["  await store.put(cart);"], ["  await store.put(cart).catch(() => {});"])],
+  ["test file deleted together with the code it tested", deleted("src/coupons.js", ["export const coupon = (code) => codes[code];"]) + deleted("test/coupons.test.js", ["test('finds a coupon', () => {", "  expect(coupon('X10')).toBe(10);", "});"])],
 ];
 
 const config = [

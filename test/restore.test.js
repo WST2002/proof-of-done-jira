@@ -76,3 +76,36 @@ test("the patch reaches the panel evidence and the fix task as a diff code block
   assert.equal(block.attrs.language, "diff");
   assert.equal(block.content[0].text, e.restore);
 });
+
+// Two checks weakened a line apart: one patch puts both back, so applying it never breaks the other.
+const twoNear = ["diff --git a/test/cart.test.js b/test/cart.test.js", "--- a/test/cart.test.js", "+++ b/test/cart.test.js", "@@ -1,4 +1,4 @@", " test('totals', () => {", "-  expect(total(a)).toBe(90);", "-  expect(tax(a)).toBe(18);", "+  expect(total(a)).toBeDefined();", "+  expect(tax(a)).toBeTruthy();", " });", ""].join("\n");
+const twoNearAfter = "test('totals', () => {\n  expect(total(a)).toBeDefined();\n  expect(tax(a)).toBeTruthy();\n});\n";
+
+test("checks weakened next to each other share one patch that puts both back", () => {
+  const [a, b] = findTampering(twoNear);
+  assert.equal(a.kind, "weakened");
+  assert.equal(b.kind, "weakened");
+  assert.equal(a.restore, b.restore);
+  assert.equal(apply(a.restore, "test/cart.test.js", twoNearAfter), "test('totals', () => {\n  expect(total(a)).toBe(90);\n  expect(tax(a)).toBe(18);\n});\n");
+});
+
+test("a shared patch is shown once: the panel points to it and the fix task lists it once", () => {
+  const pr = { number: 13, url: "https://github.com/acme/shop/pull/13", merged: true, files: ["src/cart.js", "test/cart.test.js"], diff: twoNear, checks: [{ name: "test", status: "completed", conclusion: "success" }] };
+  const v = verdict([pr]);
+  const [first, second] = v.problems.find((p) => p.kind === "tampering").evidence;
+  assert.ok(first.restore);
+  assert.equal(second.restore, undefined);
+  assert.equal(second.restoredAbove, true);
+  const { description } = fixTask("SHOP-5", v);
+  assert.equal(description.content.filter((n) => n.type === "codeBlock").length, 1);
+});
+
+test("checks weakened far apart in one hunk get their own patches, and both apply one after the other", () => {
+  const filler = ["  const a = makeCart();", "  a.add(1);", "  a.add(2);", "  a.add(3);", "  a.add(4);", "  a.add(5);", "  a.add(6);"];
+  const d = ["diff --git a/test/cart.test.js b/test/cart.test.js", "--- a/test/cart.test.js", "+++ b/test/cart.test.js", `@@ -1,${filler.length + 4} +1,${filler.length + 4} @@`, " test('totals', () => {", "-  expect(total(a)).toBe(90);", "+  expect(total(a)).toBeDefined();", ...filler.map((l) => ` ${l}`), "-  expect(tax(a)).toBe(18);", "+  expect(tax(a)).toBeTruthy();", " });", ""].join("\n");
+  const [a, b] = findTampering(d);
+  assert.notEqual(a.restore, b.restore);
+  const now = ["test('totals', () => {", "  expect(total(a)).toBeDefined();", ...filler, "  expect(tax(a)).toBeTruthy();", "});", ""].join("\n");
+  const once = apply(a.restore, "test/cart.test.js", now);
+  assert.equal(apply(b.restore, "test/cart.test.js", once), now.replace("toBeDefined()", "toBe(90)").replace("toBeTruthy()", "toBe(18)"));
+});

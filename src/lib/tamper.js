@@ -175,16 +175,28 @@ const replacedStrong = (text, removed, added = []) => {
   return removed.find((r) => STRONG.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias))));
 };
 
-// "Restore this check": a patch on the file as the pull request left it, swapping the new line back to the exact line it
-// replaced, with up to 3 unchanged lines around it so git can place it. A suggestion for a person, never applied by us.
+// "Restore this check": a patch on the file as the pull request left it, swapping each new line back to the exact line it
+// replaced, with up to 3 unchanged lines around it so git can place it. Changes close enough to share those lines go in one
+// patch, so every patch still applies after another one was applied. A suggestion for a person, never applied by us.
 const CONTEXT_LINES = 3;
-function restorePatch(path, hunk, line, now, was) {
+function restorePatches(path, hunk, swaps) {
   const kept = hunk.lines.filter((l) => l.sign !== "-");
-  const at = kept.findIndex((l) => l.line === line);
-  if (at < 0) return undefined;
-  const around = kept.slice(Math.max(0, at - CONTEXT_LINES), at + CONTEXT_LINES + 1);
-  const body = around.flatMap((l) => (l.line === line ? [`-${now}`, `+${was}`] : [` ${l.text}`]));
-  return `--- a/${path}\n+++ b/${path}\n@@ -${around[0].line},${around.length} +${around[0].line},${around.length} @@\n${body.join("\n")}\n`;
+  const placed = swaps.map((s) => ({ ...s, at: kept.findIndex((l) => l.line === s.line) })).filter((s) => s.at >= 0).sort((a, b) => a.at - b.at);
+  const groups = [];
+  for (const s of placed) {
+    const last = groups.at(-1);
+    if (last && s.at - last.at(-1).at <= 2 * CONTEXT_LINES) last.push(s);
+    else groups.push([s]);
+  }
+  const patches = new Map();
+  for (const g of groups) {
+    const around = kept.slice(Math.max(0, g[0].at - CONTEXT_LINES), g.at(-1).at + CONTEXT_LINES + 1);
+    const swap = new Map(g.map((s) => [s.line, s]));
+    const body = around.flatMap((l) => (swap.has(l.line) ? [`-${swap.get(l.line).now}`, `+${swap.get(l.line).was}`] : [` ${l.text}`]));
+    const patch = `--- a/${path}\n+++ b/${path}\n@@ -${around[0].line},${around.length} +${around[0].line},${around.length} @@\n${body.join("\n")}\n`;
+    for (const s of g) patches.set(s.line, patch);
+  }
+  return patches;
 }
 
 const short = (text) => {
@@ -238,10 +250,12 @@ export function findTampering(diff, ignore = () => false) {
     for (const hunk of file.hunks) {
       const { added, removed, context } = hunk;
       if (test) for (const w of wrappedChecks(hunk)) findings.push({ file: file.path, line: w.line, kind: w.kind, text: short(w.text) });
+      const swaps = [];
       for (const { line, text } of added) {
         const add = (kind, before) => {
-          const restore = before ? restorePatch(file.path, hunk, line, text, before) : undefined;
-          findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}), ...(restore ? { restore } : {}) });
+          const finding = { file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}) };
+          if (before && !swaps.some((s) => s.line === line)) swaps.push({ line, now: text, was: before });
+          findings.push(finding);
         };
         const code = withoutStrings(text);
         if (SUPPRESS.test(code)) add(COVERAGE_IGNORE.test(code) || (test && blocksInTest(code)) ? "suppressed" : "code-suppressed");
@@ -266,6 +280,8 @@ export function findTampering(diff, ignore = () => false) {
         const after = THRESHOLD.exec(text);
         if (before && after && Number(after[2]) < Number(before[2])) add("threshold");
       }
+      const patches = restorePatches(file.path, hunk, swaps);
+      for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.restore) f.restore = patches.get(f.line);
       if (test) {
         removedCases += removed.filter((r) => TEST_CASE.test(r.text)).length;
         addedCases += added.filter((a) => TEST_CASE.test(a.text)).length;
