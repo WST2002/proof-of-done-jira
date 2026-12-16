@@ -91,9 +91,22 @@ function looserVerify(hunk) {
       if (!was || was.on !== now.on || was.call !== now.call) continue;
       const loose = now.args.filter((x, i) => ANYTHING.test(x) && was.args[i] && !ANYTHING.test(was.args[i])).length;
       const never = /\batLeast\(\s*0\s*\)/.test(now.mode) && !/\batLeast\(\s*0\s*\)/.test(was.mode);
+      const atAll = /\batLeastOnce\(|\batLeast\(\s*1\s*\)/.test(now.mode) && (!was.mode || /\btimes\(/.test(was.mode));
+      if (atAll && !loose) return [{ line: a.line, kind: "weakened", text: a.text, before: r.text, soft: true }];
       if (never || loose) return [{ line: a.line, kind: "weakened", text: a.text, before: r.text, ...(never || loose === now.args.length ? {} : { soft: true }) }];
     }
     return [];
+  });
+}
+
+// A suite or test declared through a name that can be its skipped form: const suite = isFast ? describe : describe.skip; suite("cart", ...).
+function skipAlias(hunk) {
+  if (hunk.P.lang !== "js") return [];
+  return hunk.added.flatMap((a) => {
+    const alias = /^\s*(?:const|let|var)\s+(\w+)\s*=.*\b(?:describe|it|test|suite)\.(?:skip|todo)\b(?!\s*[.(])/.exec(a.text)?.[1];
+    const used = alias && hunk.added.find((x) => new RegExp(`^\\s*${alias}\\(`).test(x.text));
+    const title = used && strings(used.text)[0];
+    return title && hunk.removed.some((r) => hunk.P.decl.test(r.text) && strings(r.text)[0] === title) ? [{ line: a.line, kind: "skipped", reason: "turned-off", text: a.text }] : [];
   });
 }
 
@@ -116,7 +129,7 @@ function selfExpected(hunk) {
 const moduleSkip = (hunk) => (hunk.P.lang === "py" ? hunk.added.filter((a) => /^(?:\w+\s*=\s*)?pytest\.importorskip\(/.test(a.text)).map((a) => ({ line: a.line, kind: "skipped", reason: "module-skip", text: a.text, soft: true })) : []);
 
 /** Guards added in one hunk of a test file. */
-export const guardFindings = (file, hunk) => [...logOnly(hunk), ...skipsOnFailure(file.path, hunk), ...looserVerify(hunk), ...selfExpected(hunk), ...(file.created ? [] : moduleSkip(hunk))];
+export const guardFindings = (file, hunk) => [...logOnly(hunk), ...skipAlias(hunk), ...skipsOnFailure(file.path, hunk), ...looserVerify(hunk), ...selfExpected(hunk), ...(file.created ? [] : moduleSkip(hunk))];
 
 // Files that run before every test: what is mocked or skipped there is mocked or skipped for all of them.
 export const isSetupFile = (path) => /(^|\/)(?:conftest\.py|[\w.-]*(?:setup|Setup)[\w.-]*\.[cm]?[jt]sx?)$/.test(path) && !/\.config\.[cm]?[jt]s$/.test(path);

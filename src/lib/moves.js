@@ -26,8 +26,8 @@ function mergeLines(old, now) {
 /** Sets a hunk's lines and the three lists read from them. */
 export function setLines(hunk, lines) {
   hunk.lines = lines;
-  hunk.added = lines.filter((l) => l.sign === "+").map(({ line, text }) => ({ line, text }));
-  hunk.removed = lines.filter((l) => l.sign === "-").map(({ text }) => ({ text }));
+  hunk.added = lines.filter((l) => l.sign === "+").map(({ line, text, quoted }) => ({ line, text, ...(quoted ? { quoted } : {}) }));
+  hunk.removed = lines.filter((l) => l.sign === "-" && !l.quoted).map(({ text }) => ({ text }));
   hunk.context = lines.filter((l) => l.sign === " ").map(({ text }) => ({ text }));
   return hunk;
 }

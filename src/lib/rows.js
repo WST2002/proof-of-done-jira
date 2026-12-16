@@ -2,7 +2,7 @@
 // Go table entries ({"days", "1d", 24 * time.Hour},) and xUnit [InlineData] rows. A row is everything between its brackets, on one
 // line or on ten, so a table reflowed by a formatter has as many cases as before. It belongs to a table when a line it sits under
 // (or the test git names after @@, for Go) opens one.
-import { after, before } from "./tests.js";
+import { after, before, testChanges } from "./tests.js";
 import { depthOf, indentOf, inside, isComment, ownerOf, squash, topArgs } from "./text.js";
 
 const ROW_ATTR = /^\s*\[(?:InlineData|TestCase)\s*\(|^\s*pytest\.param\s*\(/;
@@ -47,7 +47,7 @@ function rowsIn(view, hunk, path, kept) {
     if (end < 0 || (!attr && !/[\])}"'`]\s*,?\s*(?:\/\/.*|#.*)?$/.test(view[end - 1].text))) continue;
     if (!attr && !inTable(view, i, hunk, path, kept)) continue;
     const lines = view.slice(i, end);
-    rows.push({ text: lines.map((l) => l.text.trim()).join(" "), signs: new Set(lines.map((l) => l.sign)) });
+    rows.push({ lines, text: lines.map((l) => l.text.trim()).join(" "), signs: new Set(lines.map((l) => l.sign)) });
     i = end - 1;
   }
   return rows;
@@ -78,8 +78,10 @@ export function fewerInlineCases(text, removed) {
 /** Rows a hunk takes out of tables that stay (`gone`, their text), rows it puts into them (`added`, a count), and the number of rows
  *  in tables the hunk adds (`fresh`): tests merged into one table test are still there as its rows. */
 export function tableRows(path, hunk) {
-  const was = rowsIn(before(hunk), hunk, path, true);
-  const now = rowsIn(after(hunk), hunk, path, true);
+  // The rows of a test that was taken out went with it: it is counted as a test.
+  const own = new Set(testChanges(hunk).removed.flatMap((t) => t.lines));
+  const was = rowsIn(before(hunk), hunk, path, true).filter((r) => !own.has(r.lines[0]));
+  const now = rowsIn(after(hunk), hunk, path, false);
   const left = now.map((r) => squash(r.text).replace(/,$/, ""));
   const gone = [];
   for (const r of was) {

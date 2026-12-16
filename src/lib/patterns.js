@@ -105,7 +105,7 @@ const TABLES = {
       /\.(?:toEqual|toStrictEqual|toMatchObject)\(\s*expect\.(?:anything\(\s*\)|any\(\s*\w+\s*\)|objectContaining\(\s*\{\s*\}\s*\))\s*\)/,
     ],
     py: [
-      /\bassert\s+(?![^=!<>]*\bis\s+(?:True|False|None)\s*$)(?![^=!<>]*\bin\s)[^=!<>]+?(\s+is\s+not\s+None)?\s*$/,
+      /\bassert\s+(?![^=!<>]*\bis\s+(?!not\b))(?![^=!<>]*\bin\s)[^=!<>]+?(\s+is\s+not\s+None)?\s*$/,
       /\bself\.assert(?:True|IsNotNone)\(|\bassert\s+len\(.+\)\s*>\s*0\s*$|\bassert\s+isinstance\(|\bpytest\.raises\(\s*(?:Exception|BaseException)\s*\)/,
     ],
     jvm: [JUNIT_EMPTY, /\.(?:isNotNull|isNotEmpty|isNotBlank|isPresent)\(\s*\)|\.isInstanceOf\(|\bassertInstanceOf\(/, /(?<![\w.])assert\(\s*[\w.]+\s*\)/],
@@ -181,7 +181,7 @@ const TABLES = {
   },
   // The line that declares one test. Hooks and groups (test.beforeEach, describe) hold tests, they are none.
   test: {
-    js: [/^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*\s*(?:\(\s*(?:["'`[]|$|[\w.$]+\s*[,(+)])|`)/],
+    js: [/^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*(?<=\.(?:skipIf|runIf))\s*\(|^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*\s*(?:\(\s*(?:["'`[]|$|[\w.$]+\s*[,(+)])|`)/],
     py: [/^\s*(?:async\s+)?def\s+test/],
     go: [/^\s*func\s+Test\w*\(/],
     rs: [/^\s*#\[(?:\w+::)*(?:test|rstest)\b[^\]]*\]/],

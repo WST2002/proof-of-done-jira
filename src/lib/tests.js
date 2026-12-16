@@ -48,9 +48,20 @@ function nameOf(lines, at, sig, end, P) {
   return undefined;
 }
 
+// The line where an annotation right above line i starts, whatever number of lines it spans; -1 when there is none.
+function annotationAbove(lines, i) {
+  if (i < 1) return -1;
+  if (ANNOTATION.test(lines[i - 1].text)) return i - 1;
+  if (!/^\s*[)\]}]/.test(lines[i - 1].text)) return -1;
+  const indent = indentOf(lines[i - 1].text);
+  const open = lines.slice(0, i - 1).findLastIndex((l) => !blank(l) && indentOf(l.text) <= indent);
+  return open >= 0 && ANNOTATION.test(lines[open].text) ? open : -1;
+}
+
 const OFF_IN_BODY = /^\s*(?:test|it)\.(?:skip|fixme)\(\s*(?:\)|true\b)/;
 function isOff(lines, at, sig, end, P) {
-  if (lines.slice(at, sig + 1).some((l) => P.skip.test(withoutStrings(l.text)) && !P.focus.test(withoutStrings(l.text)))) return true;
+  const off = (text) => P.skip.test(text) && !P.focus.test(text) && !P.conditionalSkip.test(text);
+  if (lines.slice(at, sig + 1).some((l) => off(withoutStrings(l.text)))) return true;
   const body = lines.slice(sig + 1, end).filter((l) => !blank(l) && !/^\s*\{\s*$/.test(l.text));
   const first = body[0]?.text ?? "";
   return OFF_IN_BODY.test(first) || (P.skipCall.test(withoutStrings(first)) && !/\b(?:if|unless)\b|&&|\|\||\?/.test(withoutStrings(first)));
@@ -61,6 +72,7 @@ export function testsIn(lines, P) {
   const groups = [];
   const out = [];
   for (let i = 0; i < lines.length; i++) {
+    if (lines[i].quoted) continue;
     const group = P.group.test(lines[i].text);
     if (!group && !P.test.test(lines[i].text)) continue;
     let sig = i;
@@ -72,7 +84,7 @@ export function testsIn(lines, P) {
     }
     const end = sig < lines.length ? blockEnd(lines, sig) : lines.length;
     let at = i;
-    while (at > 0 && ANNOTATION.test(lines[at - 1].text)) at--;
+    for (let up = annotationAbove(lines, at); up >= 0; up = annotationAbove(lines, at)) at = up;
     const off = isOff(lines, at, Math.min(sig, lines.length - 1), end, P);
     if (group) {
       groups.push({ at: i, end, off });

@@ -35,6 +35,8 @@ function condition(expr, P) {
     if (inn && !/["'].*\bin\b.*["']/.test(inn[1])) return { level: PART, subjects: subjectsOf(inn[2]), expected: inn[1] };
     const is = /^(.+?)\s+is\s+(not\s+)?(True|False|None)$/.exec(e);
     if (is) return { level: is[2] ? EXISTS : EXACT, subjects: subjectsOf(is[1]), expected: is[3] };
+    const same = /^(.+?)\s+is\s+(?!not\b)(.+)$/.exec(e);
+    if (same) return { level: EXACT, subjects: subjectsOf(same[1], same[2]), expected: same[2] };
   }
   const type = /^(?:isinstance|callable|hasattr)\(\s*(.+)\)$/s.exec(e);
   if (type) return { level: EXISTS, subjects: subjectsOf(topArgs(type[1])[0]), expected: "" };
@@ -217,7 +219,7 @@ function checksIn(lines, path, P) {
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     if (!P.check.test(lines[i].text) && !P.strong.test(lines[i].text)) continue;
-    if (isComment(path, lines[i].text)) continue;
+    if (lines[i].quoted || isComment(path, lines[i].text)) continue;
     const own = [lines[i]];
     let depth = depthOf(lines[i].text);
     let j = i + 1;
@@ -236,6 +238,8 @@ function checksIn(lines, path, P) {
 
 // Two checks look at the same thing when one looks at what the other does, or at a part of it.
 const within = (a, b) => a === b || (a.startsWith(b) && /^[.[(]/.test(a.slice(b.length)));
+// expect(r.body).toEqual(src) written as expect(r).toMatchObject({ body: src, ... }): the same field, still checked.
+const keepsField = (o, n) => n.level === PART && o.subjects.some((x) => n.subjects.some((y) => x !== y && within(x, y) && new RegExp(`\\b${escape(x.slice(y.length).replace(/\W+$/, "").split(/\W+/).pop())}\\b`).test(n.expected)));
 const sameSubject = (a, b) => a.subjects.some((x) => b.subjects.some((y) => within(x, y) || within(y, x)));
 
 const bare = (s) => squash(s ?? "").replace(/^expect\.\w+\((.*)\)$/, "$1");
@@ -249,14 +253,15 @@ export function weakerChecks(path, hunk) {
   const report = (n, o, more = {}) => out.push({ lines: n.lines, text: n.text, before: o.text, single: n.lines.length === 1 && o.lines.length === 1 ? o.lines[0].text : undefined, ...more });
   // An old check that is still made at full strength somewhere in the hunk was rewritten, not lost.
   const errors = was.filter((o) => o.check.error && !now.some((n) => n.check.error >= o.check.error && sameSubject(n.check, o.check)));
-  const values = was.filter((o) => o.check.level && !now.some((n) => n.check.level >= o.check.level && sameSubject(n.check, o.check)));
+  const values = was.filter((o) => o.check.level && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check)) || keepsField(o.check, n.check)));
   for (const n of now) {
     if (n.check.error) {
       const o = errors.find((x) => x.check.error > n.check.error && sameSubject(x.check, n.check));
       if (o) report(n, o, n.check.error === 1 ? { reason: "any-error" } : { reason: "message-dropped", soft: true });
       continue;
     }
-    const o = values.find((x) => sameSubject(x.check, n.check) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
+    // "Nothing" that became a value is another result, not a looser check of the same one.
+    const o = values.find((x) => sameSubject(x.check, n.check) && !(n.check.level === PART && /^(?:["'`]{2}|\[\]|\{\}|null|undefined|None|0)$/.test(squash(x.check.expected))) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
     if (o) {
       // Two or more partial checks on one value may add up to the old one; the same value only asked to be contained allows extras.
       const parts = now.filter((x) => x.check.level === PART && sameSubject(x.check, o.check)).length;
