@@ -77,7 +77,7 @@ async function strictEvaluate(key) {
     const prs = repo.startsWith("bitbucket:")
       ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key, cache: kvs })
       : await linkedPullRequests({ fetch: api.fetch, token, repo, key, cache: kvs });
-    const v = { ...verdict(prs, { skipLabel, reviewRequired: reviewRequiredFor(key, reviewProjects) }), repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha, approvedBy }) => ({ number, url, merged, checks, files: files.length, ai, sha, approvedBy })) };
+    const v = { ...verdict(prs, { skipLabel, reviewRequired: reviewRequiredFor(key, reviewProjects) }), skipLabel, repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha, approvedBy }) => ({ number, url, merged, checks, files: files.length, ai, sha, approvedBy })) };
     if (v.done) return v;
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
     // Read from app storage, never from an issue property: anyone who can edit a work item can write its properties.

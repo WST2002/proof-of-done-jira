@@ -63,6 +63,12 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   return out;
 }
 
+// The last line of a block. The label is offered only when no pull request is linked, and only if the settings have one.
+function nextStep(prs, skipLabel) {
+  if (prs.length) return "Fix these, then try again.";
+  return skipLabel ? `If this work needs no code, add the label "${skipLabel}".` : "Link a pull request, then try again.";
+}
+
 /** prs: [{ number, url, merged, files: [path], diff, checks: [{ name, status, conclusion }] }] */
 export function verdict(prs, { skipLabel = "no-code", reviewRequired = false } = {}) {
   const warnings = [];
@@ -71,7 +77,7 @@ export function verdict(prs, { skipLabel = "no-code", reviewRequired = false } =
     : [{ kind: "no-pr", text: "No pull request mentions this work item. Put the key in the PR title or branch name." }];
   const heads = warnings.length ? ["Heads-up (not blocking):", ...warnings.map((w) => `• ${w.text}`)] : [];
   const message = problems.length
-    ? ["Not done yet:", ...problems.map((p) => `• ${p.text}`), ...heads, prs.length ? "Fix these, then try again." : `If this work needs no code, add the label "${skipLabel}".`].join("\n")
+    ? ["Not done yet:", ...problems.map((p) => `• ${p.text}`), ...heads, nextStep(prs, skipLabel)].join("\n")
     : ["Done: every linked PR is merged, its checks passed and its tests were kept honest.", ...heads].join("\n");
   return { done: problems.length === 0, problems, warnings, message };
 }
