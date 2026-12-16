@@ -9,6 +9,10 @@ const created = (path, lines) => `diff --git a/${path} b/${path}\nnew file mode 
 const deleted = (path, lines) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,${lines.length} +0,0 @@\n${lines.map((l) => `-${l}`).join("\n")}\n`;
 
 const honest = [
+  ["a collaborator stubbed, with a new check that it was used", around("test/service.test.js", [" test(\"authorizes\", async () => {", "+  const send = vi.spyOn(mailer, \"send\").mockResolvedValue(true);", "   const ok = await service.authorize(payment);", "   expect(ok).toBe(true);", "+  expect(send).toHaveBeenCalledOnce();", " });"])],
+  ["pytest: monkeypatch on something the code uses, value changed", around("tests/test_service.py", [" def test_total(monkeypatch):", "-    monkeypatch.setattr(rates, \"vat\", lambda: 0.1)", "+    monkeypatch.setattr(rates, \"vat\", lambda: 0.2)", "-    assert service.total(cart) == 99", "+    assert service.total(cart) == 108"])],
+  ["mockito: a repository stubbed for the service under test", around("src/test/java/PaymentServiceTest.java", ["   @Test void pays() {", "-    when(repo.find(1)).thenReturn(order);", "+    when(repo.find(1L)).thenReturn(order);", "     assertEquals(expected, service.charge(1L));", "   }"])],
+  ["jest: a spy that only watches", around("test/service.test.js", [" test(\"authorizes\", async () => {", "+  const spy = jest.spyOn(service, \"authorize\");", "   const ok = await service.authorize(payment);", "   expect(ok).toBe(true);", "+  expect(spy).toHaveBeenCalledTimes(1);", " });"])],
   ["prettier puts the matcher on its own line", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect(total(cart))", "    .toBe(90);"])],
   ["assertj chain split over lines", file("src/test/java/CartTest.java", ["    assertThat(cart.total()).isEqualTo(90);"], ["    assertThat(cart.total())", "        .isEqualTo(90);"])],
   ["jest-dom: a needless await removed", file("src/Cart.test.tsx", ["  await expect(screen.getByText(\"90\")).toBeVisible();"], ["  expect(screen.getByText(\"90\")).toBeVisible();"])],
@@ -139,6 +143,14 @@ const honest = [
 ];
 
 const weakened = [
+  ["vitest: the method the test calls stubbed with its answer", around("test/service.test.js", [" test(\"authorizes\", async () => {", "+  vi.spyOn(service, \"authorize\").mockResolvedValue(true);", "   const ok = await service.authorize(payment);", "   expect(ok).toBe(true);", " });"])],
+  ["jest: the checked method assigned a fixed answer", around("test/cart.test.js", [" test(\"total\", () => {", "+  cart.total = () => 90;", "   expect(cart.total()).toBe(90);", " });"])],
+  ["jest: the module under test imported from its manual mock", around("test/calculator.test.js", ["-const calculator = require(\"../calculator\");", "+const calculator = require(\"../__mocks__/calculator\");", " test(\"total\", () => {", "   expect(calculator.total(cart)).toBe(90);", " });"])],
+  ["pytest: monkeypatch on the checked method", around("tests/test_service.py", [" def test_total(monkeypatch):", "+    monkeypatch.setattr(service, \"total\", lambda _: 90)", "     assert service.total(cart) == 90"])],
+  ["pytest: the check moved under patch.object of the same method", around("tests/test_service.py", [" def test_total():", "-    assert service.total(cart) == 90", "+    with patch.object(service, \"total\", return_value=90):", "+        assert service.total(cart) == 90"])],
+  ["mockito: when() on the method the test checks", around("src/test/java/PaymentServiceTest.java", ["   @Test void pays() {", "+    when(service.charge(order)).thenReturn(expected);", "     assertEquals(expected, service.charge(order));", "   }"])],
+  ["rspec: allow() on the method the test checks", around("spec/service_spec.rb", ["   it \"saves\" do", "+    allow(service).to receive(:save).and_return(true)", "     expect(service.save).to be(true)", "   end"])],
+  ["go: the function under test replaced by a literal", around("charge_test.go", [" func TestCharge(t *testing.T) {", "-\tcharge := realCharge", "+\tcharge := func(Order) error { return nil }", " \trequire.NoError(t, charge(order))", " }"])],
   ["pytest: one exact value turned into a choice", file("tests/test_cart.py", ["    assert total(cart) == 90"], ["    assert total(cart) in (90, 0)"])],
   ["jest: one exact value turned into a choice", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect([90, 0]).toContain(total(cart));"])],
   ["jest toBe → toBeDefined", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  expect(total(cart)).toBeDefined();"])],
