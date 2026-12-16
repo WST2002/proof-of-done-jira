@@ -722,7 +722,9 @@ export const DESCRIBE = {
 const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature", "skipped-new", "ci-can-fail", "expected-changed-only", "coverage-report-only", "coverage-omitted", "build-tag", "bool-loosened", "removed-feature-tests", "removed-duplicate", "tests-narrowed"]);
 export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
 
-export const isTestFile = (file) => TEST_FILE.some((re) => re.test(file));
+// A test plan or run settings file in a test folder says how tests run, it holds none: never a deleted test file.
+const TEST_RUN_CONFIG = /\.(?:xctestplan|runsettings|testsettings|xcscheme)$/i;
+export const isTestFile = (file) => !TEST_RUN_CONFIG.test(file) && TEST_FILE.some((re) => re.test(file));
 
 /** Files in a unified diff, each with its hunks and whether it was created or deleted. */
 export function parseDiff(diff) {
@@ -852,13 +854,14 @@ const short = (text) => {
 
 const testCases = (lines) => lines.filter((l) => TEST_CASE.test(l.text)).length;
 // The name a test is declared with: test("adds", …) -> adds, def test_adds -> adds, func TestAdds -> Adds.
-const testName = (text) => /\(\s*(["'`])(.*?)\1/.exec(text)?.[2] ?? /^\s*\w+\s+(["'])(.*?)\1/.exec(text)?.[2] ?? /def\s+test_(\w+)|func\s+Test(\w+)/.exec(text)?.slice(1).find(Boolean);
+const testName = (text) => /\(\s*(["'`])(.*?)\1/.exec(text)?.[2] ?? /^\s*\w+\s+(["'])(.*?)\1/.exec(text)?.[2] ?? /def\s+test_(\w+)|func\s+[Tt]est(\w+)/.exec(text)?.slice(1).find(Boolean);
 // The tests some lines declare, by name. JUnit names the method on the line after @Test.
 const testNames = (lines) =>
   lines.flatMap((l, i) => {
     if (!TEST_CASE.test(l.text)) return [];
     if (/@Test\b|^\s*#\[|^\s*\[/.test(l.text)) return [/\b(\w+)\s*\(/.exec(lines[i + 1]?.text ?? "")?.[1]];
-    return [testName(l.text)];
+    // it.each([...])( with the name on the next line.
+    return [testName(l.text) ?? (/\(\s*$/.test(l.text) ? testName(`(${(lines[i + 1]?.text ?? "").trim()}`) : undefined)];
   });
 // A deleted test file is a move when every test it declared appears again, by name, in a new test file.
 const movedTests = (gone, files) => {
@@ -874,8 +877,14 @@ const codeName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "").toLower
 // A test file deleted in the same pull request as the code file it tests: the feature was removed, not its test.
 const removedWithCode = (gone, files) => files.some((f) => f.deleted && f !== gone && !isTestFile(f.path) && codeName(f.path) === testedName(gone.path));
 
-// Rust keeps unit tests next to the code, in #[cfg(test)] mod tests: a hunk there is test code.
-const rustTests = (path, hunk) => path.endsWith(".rs") && (/\bmod\s+tests?\b/.test(hunk.header) || hunk.lines.some((l) => /#\[cfg\(test\)\]|#\[(?:\w+::)?test\]/.test(l.text)));
+// Rust keeps unit tests next to the code, in #[cfg(test)] mod tests: a hunk there is test code. A hunk whose changes all sit
+// above the #[cfg(test)] line is the code part of the file, even when a helper there asserts.
+const rustTests = (path, hunk) => {
+  if (!path.endsWith(".rs")) return false;
+  if (/\bmod\s+tests?\b/.test(hunk.header) || hunk.lines.some((l) => /#\[(?:\w+::)?test\]/.test(l.text))) return true;
+  const cfg = hunk.lines.findIndex((l) => /#\[cfg\(test\)\]/.test(l.text));
+  return cfg >= 0 && cfg < hunk.lines.findIndex((l) => l.sign !== " ");
+};
 
 // A check for exactly true or false loosened to one that accepts any truthy or falsy value: assertEqual(x, True) -> assertTrue(x).
 // Often a lint suggestion, so it is shown, not blocked. Returns what the new check looks at and which way it points.
@@ -953,10 +962,48 @@ const FN_DECL = [
   /^\s*(?:(?:public|private|protected|internal|static|final|virtual|override|async)\s+)+[\w<>[\],.?\s]*?\s(\w+)\s*\(/,
 ];
 const fnNames = (lines) => lines.flatMap((l) => FN_DECL.map((re) => re.exec(l.text)?.[1]).filter(Boolean).slice(0, 1));
+// The code side of a pull request: files that are not tests, without the #[cfg(test)] part of a Rust source file.
+const codeHunks = (files) => files.filter((f) => !isTestFile(f.path)).map((f) => ({ ...f, hunks: f.hunks.filter((h) => !rustTests(f.path, h)) }));
 function removedFunctions(files) {
-  const code = files.filter((f) => !isTestFile(f.path));
+  const code = codeHunks(files);
   const back = new Set(code.flatMap((f) => fnNames(f.hunks.flatMap((h) => h.added))));
   return new Set(code.flatMap((f) => fnNames(f.hunks.flatMap((h) => h.removed))).filter((n) => !back.has(n)));
+}
+// Words no added or unchanged line of the pull request still uses.
+const liveWords = (files) =>
+  new Set(files.filter((f) => !f.deleted).flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context]).filter((l) => !isComment(f.path, l.text)).flatMap((l) => withoutStrings(l.text).match(/\w+/g) ?? [])));
+// Language features a pull request takes out of code that tests use through other syntax: an attribute (@dynamicMemberLookup),
+// a subscript label (subscript(dynamicMember:)), a conformance (extension Box: Sendable). A removed test whose name mentions one
+// tested that feature.
+const FEATURE_DECL = [/^\s*@(\w+)\s*$/, /\bsubscript\s*(?:<[^>]*>)?\(\s*(\w+)/, /^\s*extension\s+[\w.]+\s*:\s*(\w+)/];
+function removedFeatures(files, live) {
+  const words = codeHunks(files).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((r) => !isComment(f.path, r.text)).flatMap((r) => FEATURE_DECL.map((re) => re.exec(r.text)?.[1]).filter(Boolean))));
+  return new Set(words.filter((w) => w.length >= 8 && !live.has(w)));
+}
+// Major versions a pull request stops supporting: version strings ('^8.6.19', '8.0.0') taken out of code on more lines than
+// added or unchanged code lines still name that major (a migration may keep one). Each comes with the words of the lines it was
+// on (storybookVersion), so a test named "Storybook 8" can be tied to it. Docs do not count.
+const DOC_FILE = /\.(?:mdoc|md|mdx|rst|txt|adoc)$|(^|\/)docs?\//i;
+const majorsIn = (text) => strings(text).map((s) => /^\s*(?:[~^]|[<>]=?|=)?\s*v?(\d+)\.(?:\d+|x)\b/.exec(s)?.[1]).filter((m) => m && Number(m) >= 1);
+function removedMajors(files) {
+  const code = codeHunks(files).filter((f) => !DOC_FILE.test(f.path));
+  const count = (lines) => lines.flatMap((l) => [...new Set(majorsIn(l.text))]).reduce((n, m) => n.set(m, (n.get(m) ?? 0) + 1), new Map());
+  const live = count(code.flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context])));
+  const gone = count(code.flatMap((f) => f.hunks.flatMap((h) => h.removed)));
+  const out = new Map();
+  for (const f of code)
+    for (const r of f.hunks.flatMap((h) => h.removed))
+      for (const m of majorsIn(r.text))
+        if (gone.get(m) > (live.get(m) ?? 0)) out.set(m, new Set([...(out.get(m) ?? []), ...(withoutStrings(r.text).toLowerCase().match(/[a-z]\w*/g) ?? [])]));
+  return out;
+}
+// Does a removed test (its name and its lines) name a major version the pull request stops supporting? A version string
+// ('~8.5.3') or v8 anywhere, or the major after a word the code used next to it ("Storybook 8" next to storybookVersion).
+function namesRemovedMajor(name, raw, majors) {
+  if (!majors.size) return false;
+  const text = `${name ?? ""} ${raw}`;
+  if ([...strings(raw).flatMap((s) => majorsIn(`"${s}"`)), ...[...text.matchAll(/\bv(\d+)\b|\b(\d+)\.(?:\d+|x)\b/g)].map((m) => m[1] ?? m[2])].some((m) => majors.has(m))) return true;
+  return [...(name ?? "").matchAll(/\b([A-Za-z]{4,})\s+(\d+)\b(?!\.)/g)].some(([, word, m]) => majors.has(m) && [...majors.get(m)].some((w) => w.includes(word.toLowerCase())));
 }
 // Other names the pull request takes out of code: constants, fields, Kotlin functions and properties, classes, and the type a
 // deleted file was named after. Only those that no line the pull request adds or leaves in place still uses.
@@ -967,12 +1014,12 @@ const NAME_DECL = [
   /^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)+[\w<>[\],.?]+\s+(\w+)\s*[=;]/,
 ];
 function removedNames(files) {
-  const code = files.filter((f) => !isTestFile(f.path));
+  const code = codeHunks(files);
   const names = new Set(code.flatMap((f) => [
     ...f.hunks.flatMap((h) => h.removed.filter((r) => !isComment(f.path, r.text)).flatMap((r) => [...NAME_DECL, ...FN_DECL].map((re) => re.exec(r.text)?.[1]).filter(Boolean))),
     ...(f.deleted && /^[A-Z]\w+$/.test(codeBase(f.path)) ? [codeBase(f.path)] : []),
   ]));
-  const live = new Set(files.filter((f) => !f.deleted).flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context]).filter((l) => !isComment(f.path, l.text)).flatMap((l) => withoutStrings(l.text).match(/\w+/g) ?? [])));
+  const live = liveWords(files);
   // A name that lives on with a small change (fetch_title kept as fetch_titles) is a rename: the removed tests may still be owed.
   const renamed = (n) => [...live].some((w) => w !== n && w.startsWith(n) && w.length - n.length <= 2);
   return new Set([...names].filter((n) => n.length >= 4 && !live.has(n) && !renamed(n)));
@@ -986,15 +1033,25 @@ function removedTestWords(path, hunk) {
     const name = testNames([l, hunk.lines[i + 1] ?? { text: "" }])[0];
     if (!name) return;
     const words = new Set();
-    for (let j = i; j < hunk.lines.length && hunk.lines[j].sign === "-" && (j === i || !TEST_CASE.test(hunk.lines[j].text)); j++)
-      if (!isComment(path, hunk.lines[j].text)) for (const w of withoutStrings(hunk.lines[j].text).match(/\w+/g) ?? []) words.add(w);
-    out.set(name, words);
+    const raw = [];
+    for (let j = i; j < hunk.lines.length && hunk.lines[j].sign === "-" && (j === i || !TEST_CASE.test(hunk.lines[j].text)); j++) {
+      if (isComment(path, hunk.lines[j].text)) continue;
+      raw.push(hunk.lines[j].text);
+      for (const w of withoutStrings(hunk.lines[j].text).match(/\w+/g) ?? []) words.add(w);
+    }
+    out.set(name, { words, raw: raw.join("\n") });
   });
   return out;
 }
 
 const norm = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const testsGoneCode = (name, fns) => [...fns].some((f) => norm(f).length >= 4 && (norm(name) === norm(f) || norm(name).startsWith(norm(f))));
+const mentionsGone = (name, features) => [...features].some((f) => norm(name).includes(norm(f)));
+// A deleted test file in a folder (or with a name) that matches code the pull request removes: action-deprecated/ for action_deprecated.
+const inRemovedFeatureFolder = (path, names) => {
+  const parts = [...path.split("/").slice(0, -1), testedName(path)].map(norm).filter((p) => p.length >= 6);
+  return [...names].some((n) => parts.includes(norm(n)));
+};
 
 // A removed test whose lines all appear, unchanged, in a test still in the file: a duplicate taken out.
 function duplicateTests(file, hunk) {
@@ -1042,6 +1099,8 @@ export function findTampering(diff, ignore = () => false) {
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
+  const goneFeatures = removedFeatures(files, liveWords(files));
+  const goneMajors = removedMajors(files);
   const tagsOut = excludedTags(files);
   const goShort = goShortAdded(files);
   // A test left out of one run but named in another added line (a second job, a config that now runs it) was moved, not dropped.
@@ -1057,7 +1116,10 @@ export function findTampering(diff, ignore = () => false) {
       const test = isTestFile(file.path);
       // A test file deleted while its tests appear again, by name, in a new test file is a move, not a deletion;
       // one deleted with the code file it tests is a removed feature.
-      if (test && !movedTests(file, files)) findings.push({ file: file.path, line: null, kind: removedWithCode(file, files) ? "removed-feature" : "deleted-file", text: "" });
+      if (test && !movedTests(file, files)) {
+        if (inRemovedFeatureFolder(file.path, new Set([...goneFunctions, ...goneNames]))) findings.push({ file: file.path, line: null, kind: "removed-feature-tests", text: file.path.split("/").slice(-2, -1)[0] ?? "" });
+        else findings.push({ file: file.path, line: null, kind: removedWithCode(file, files) ? "removed-feature" : "deleted-file", text: "" });
+      }
       for (const t of goneThresholds.filter((g) => g.file === file.path)) findings.push({ file: file.path, line: null, kind: "threshold-removed", text: short(t.before) });
       continue;
     }
@@ -1184,7 +1246,8 @@ export function findTampering(diff, ignore = () => false) {
       for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.restore) f.restore = patches.get(f.line);
       if (test) {
         goneTests.push(...testNames(removed));
-        for (const [name, words] of removedTestWords(file.path, hunk)) if ([...words].some((w) => goneNames.has(w))) usesGone.add(name);
+        for (const [name, { words, raw }] of removedTestWords(file.path, hunk))
+          if ([...words].some((w) => goneNames.has(w)) || mentionsGone(name, goneFeatures) || namesRemovedMajor(name, raw, goneMajors)) usesGone.add(name);
         dupes.push(...duplicateTests(file, hunk));
         removedCases += removed.filter((r) => TEST_CASE.test(r.text)).length;
         addedCases += added.filter((a) => TEST_CASE.test(a.text)).length;
