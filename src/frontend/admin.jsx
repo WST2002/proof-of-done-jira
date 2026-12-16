@@ -1,6 +1,6 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Select, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
 
@@ -16,7 +16,7 @@ function TryIt({ project }) {
           {": its pull request loosened a test."}
         </Text>
       ) : (
-        <Text>{`1. Open a ${project} work item whose key is in a pull request's title or branch name.`}</Text>
+        <Text>{`1. Open a work item in ${project} whose key is in a pull request's title or branch name.`}</Text>
       )}
       <Text>2. In the work item's right column, open the Proof of Done section: it shows what is missing, with file, line and the patch to restore a weakened test. Press Check again after a change.</Text>
       <Text>3. Move it to Done: it moves only if every check passes.</Text>
@@ -28,80 +28,108 @@ function TryIt({ project }) {
   );
 }
 
-// Preview, then apply: the validator and condition on the chosen project's transitions into Done.
+// Preview, then apply: turns the check on or off for the chosen project's transitions into Done.
 function Setup({ refresh }) {
-  const [projects, setProjects] = useState([]);
+  const [projects, setProjects] = useState(null);
   const [project, setProject] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [result, setResult] = useState(null);
+  const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [hideDone, setHideDone] = useState(false);
+  const [off, setOff] = useState(false);
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
   }, [refresh]);
 
-  const look = async (key, hide = hideDone) => {
+  // hide left out: show the project as it is now.
+  const look = async (key, { hide, turnOff = false } = {}) => {
     setProject(key);
-    setResult(null);
+    setOff(turnOff);
     setPreview(null);
+    setProblem("");
     setBusy(true);
-    setPreview(await invoke("previewSetup", { projectKey: key, hideDone: hide }));
-    setBusy(false);
-  };
-  const toggleHide = (e) => {
-    setHideDone(e.target.checked);
-    if (project) look(project, e.target.checked);
+    try {
+      const p = await invoke("previewSetup", { projectKey: key, hideDone: hide, off: turnOff });
+      setPreview(p);
+      setHideDone(hide ?? Boolean(p.hidesDone));
+    } catch (e) {
+      setPreview({ ok: false, message: e.message });
+    } finally {
+      setBusy(false);
+    }
   };
   const apply = async () => {
     setBusy(true);
-    setResult(await invoke("applySetup", { projectKey: project, hideDone }));
-    setPreview(await invoke("previewSetup", { projectKey: project, hideDone }));
-    setBusy(false);
+    let failed = "";
+    try {
+      const r = await invoke("applySetup", { projectKey: project, hideDone, off });
+      if (!r.ok) failed = r.message;
+    } catch (e) {
+      failed = e.message;
+    }
+    await look(project);
+    setProblem(failed);
   };
 
-  const changes = preview?.plans?.flatMap((p) => p.changes.map((c) => ({ ...c, workflow: p.workflow }))) ?? [];
+  const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
+  const plans = preview?.plans ?? [];
+  const changing = plans.filter((p) => p.lines.length);
+  const company = preview?.ok && !preview.teamManaged;
+  const isOn = company && plans.length > 0 && !changing.length && !off;
   return (
     <Stack space="space.150">
       <Strong>Step 2: Turn it on for a project</Strong>
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
-      <Checkbox isChecked={hideDone} onChange={toggleHide} label="Also hide Done while the last check failed (stricter, but Jira then shows no reason on the board: people must open the work item's Proof of Done section)" />
-      <Inline space="space.100" shouldWrap>
-        {projects.map((p) => (
-          <Button key={p.key} appearance={project === p.key ? "primary" : "default"} onClick={() => look(p.key)}>
-            {`${p.name} · ${p.key}`}
-          </Button>
-        ))}
-      </Inline>
-      {busy && !result ? <Spinner label="Reading the workflow" /> : null}
+      <Label labelFor="project">Project</Label>
+      <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
+      {busy ? <Spinner label="Reading the workflow" /> : null}
+      {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
         <SectionMessage appearance="information" title="Team-managed project">
           <Text>Open the project's settings, then Workflow, select the transition into Done and add the Proof of Done rule there.</Text>
         </SectionMessage>
       ) : null}
-      {preview?.ok && !preview.teamManaged && changes.length ? (
-        <SectionMessage appearance="information" title="Nothing changes until you press Apply">
+      {company && !plans.length && !preview.locked.length ? (
+        <SectionMessage appearance="warning" title="No workflow to add the check to">
+          <Text>Jira returned no workflow in use for this project that apps can add a rule to. Give the project's work types a workflow in its settings, then pick the project again.</Text>
+        </SectionMessage>
+      ) : null}
+      {company && plans.length && !off ? (
+        <Checkbox isChecked={hideDone} isDisabled={busy} onChange={(e) => look(project, { hide: e.target.checked })} label="Also hide Done while the last check failed (stricter, but Jira then shows no reason on the board: people must open the work item's Proof of Done section)" />
+      ) : null}
+      {company && changing.length ? (
+        <SectionMessage appearance={off ? "warning" : "information"} title={`Nothing changes until you press ${off ? "Turn off" : "Apply"}`}>
           <Stack space="space.050">
-            {changes.map((c, i) => (
-              <Text key={i}>
-                • {c.workflow}: the "{c.transition}" transition (to {c.to}) gets the {c.add.join(" and ")}.
-              </Text>
-            ))}
+            {changing.flatMap((p) => [
+              <Text key={p.workflow}>{`• ${p.workflow}: ${p.lines.join(" ")}`}</Text>,
+              p.shared ? <Text key={`${p.workflow}-shared`}><Strong>{p.shared}</Strong></Text> : null,
+            ])}
             <Inline space="space.100" shouldWrap>
-              <Button appearance="primary" onClick={apply} isDisabled={busy}>
-                Apply
+              <Button appearance={off ? "warning" : "primary"} onClick={apply} isDisabled={busy}>
+                {off ? "Turn off" : "Apply"}
               </Button>
+              {off ? <Button onClick={() => look(project)} isDisabled={busy}>Cancel</Button> : null}
             </Inline>
           </Stack>
         </SectionMessage>
       ) : null}
-      {preview?.ok && !preview.teamManaged && !changes.length && preview.plans.length ? (
+      {isOn ? (
         <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`}>
           <TryIt project={project} />
         </SectionMessage>
       ) : null}
-      {result && !result.ok ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{result.message}</Text></SectionMessage> : null}
+      {company && !off && preview.hasCheck ? (
+        <Inline>
+          <Button onClick={() => look(project, { turnOff: true })} isDisabled={busy}>Turn it off for this project</Button>
+        </Inline>
+      ) : null}
+      {preview?.locked?.length ? (
+        <SectionMessage appearance="warning" title="Some work is not checked">
+          <Text>{`Jira does not let anyone change its built-in workflow "${preview.locked.join('", "')}", which some work types of this project use. Give them a workflow of your own in the project's settings to check them too.`}</Text>
+        </SectionMessage>
+      ) : null}
     </Stack>
   );
 }
@@ -236,9 +264,13 @@ function Admin() {
   const [problems, setProblems] = useState([]);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [stored, setStored] = useState("");
+  const now = JSON.stringify([repos, skipLabel, warnProjects, reviewProjects]);
+  const unsaved = now !== stored || Boolean(token || bbToken);
 
   useEffect(() => {
     invoke("getSettings").then((s) => {
+      setStored(JSON.stringify([s.repos, s.skipLabel, s.warnProjects ?? "", s.reviewProjects ?? ""]));
       setRepos(s.repos);
       setSkipLabel(s.skipLabel);
       setWarnProjects(s.warnProjects ?? "");
@@ -251,16 +283,22 @@ function Admin() {
   const save = async (clearToken = false) => {
     setBusy(true);
     setSaved(false);
-    const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, reviewProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
-    setProblems(r.problems);
-    if (r.ok) {
-      setSaved(true);
-      setToken("");
-      setBbToken("");
-      setHasToken(r.hasToken);
-      setHasBbToken(r.hasBitbucketToken);
+    try {
+      const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, reviewProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
+      setProblems(r.problems);
+      if (r.ok) {
+        setSaved(true);
+        setStored(now);
+        setToken("");
+        setBbToken("");
+        setHasToken(r.hasToken);
+        setHasBbToken(r.hasBitbucketToken);
+      }
+    } catch (e) {
+      setProblems([`Nothing was saved (${e.message}). Press Save again.`]);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   if (repos === null) return <Spinner label="Loading settings" />;
@@ -330,7 +368,15 @@ function Admin() {
           </Button>
         ) : null}
       </Inline>
-      {saved ? <SectionMessage appearance="success" title="Saved" /> : null}
+      {problems.length ? (
+        <SectionMessage appearance="error" title="Not saved">
+          {problems.map((p, i) => <Text key={i}>{p}</Text>)}
+        </SectionMessage>
+      ) : unsaved && !busy ? (
+        <Text>You have changes that are not saved yet.</Text>
+      ) : saved ? (
+        <SectionMessage appearance="success" title="Saved" />
+      ) : null}
 
       <Setup refresh={demoMade} />
 
