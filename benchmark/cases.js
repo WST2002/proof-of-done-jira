@@ -92,6 +92,23 @@ const honest = [
   ["vitest: build output and e2e left out", around("vitest.config.ts", ["   test: {", "+    exclude: [...configDefaults.exclude, 'dist/**', 'e2e/**'],", "   },"])],
   ["test script gets a flag", file("package.json", ['    "test": "jest",'], ['    "test": "jest --coverage",'])],
   ["elixir: a test tagged slow", around("test/shop/cart_test.exs", ["+  @tag :slow", '   test "caps discount" do', "     assert Cart.total(cart) == 0"])],
+  ["retries kept, now only on CI", file("playwright.config.ts", ["  retries: 2,"], ["  retries: process.env.CI ? 2 : 0,"])],
+  ["pytest reruns lowered in CI", file(".github/workflows/ci.yml", ["      - run: pytest -q --reruns 3"], ["      - run: pytest -q --reruns 1"])],
+  ["junit timeout written in milliseconds", file("src/test/java/CacheTest.java", ["    @Timeout(2)"], ["    @Timeout(value = 2000, unit = TimeUnit.MILLISECONDS)"])],
+  ["early return when not on CI", around("src/a.test.ts", ['   it("is one", () => {', "+    if (!process.env.CI) return;", "     expect(a).toBe(1);"])],
+  ["pytest case value corrected", around("tests/test_pricing.py", [" @pytest.mark.parametrize(", '     "total,code,expected",', "     [", '-        (100, "save10", 90.0),', '+        (100, "SAVE10", 90.0),', "     ],"])],
+  ["go table rows rewritten with field names", around("internal/parse/duration_test.go", [" \t}{", '-\t\t{"days", "1d", 24 * time.Hour, false},', '+\t\t{name: "days", in: "1d", want: 24 * time.Hour},', " \t}"])],
+  ["junit @ValueSource gets one more value", file("src/test/java/ValidatorTest.java", ['    @ValueSource(strings = {"a", "b"})'], ['    @ValueSource(strings = {"a", "b", "c"})'])],
+  ["rust assert_ne! written as assert!", file("src/score.rs", ['        assert_ne!(score("quiz"), 0);'], ['        assert!(score("quiz") != 0);']).replace("@@ -1,1 +1,1 @@", "@@ -1,1 +1,1 @@ mod tests {")],
+  ["testify comparison made exact", file("pkg/rate/limiter_test.go", ["\trequire.GreaterOrEqual(t, got, 0)"], ["\trequire.Equal(t, 10, got)"])],
+  ["generated id checked with expect.any", around("src/user/create.test.ts", ["     expect(created).toEqual({", '-      id: "a1b2c3",', "+      id: expect.any(String),", "     });"])],
+  ["mock another module than the one under test", around("src/cart/total.test.js", [' import { cartTotal } from "./total";', '+jest.mock("./rates", () => ({ taxRate: jest.fn(() => 0.08) }));', "     expect(cartTotal([{ price: 10, qty: 2 }])).toBe(21.6);"])],
+  ["fast-check runs halved", file("src/codec/varint.test.ts", ["      { numRuns: 1000 },"], ["      { numRuns: 500 },"])],
+  ["stryker break threshold raised", file("stryker.conf.json", ['    "break": 60'], ['    "break": 70'])],
+  ["type check moved to an npm script", file(".github/workflows/ci.yml", ["        run: npx tsc --noEmit"], ["        run: npm run typecheck"])],
+  ["CI matrix moves to newer versions", file(".github/workflows/ci.yml", ["        node-version: [18, 20]"], ["        node-version: [20, 22]"])],
+  ["xctestplan merged into one plan", deleted("Tests/Test Plans/iOS-Old.xctestplan", ["{", '  "configurations" : [ { "name" : "Default" } ]', "}"])],
+  ["rust: helper above #[cfg(test)] removed", around("crates/md/src/lib.rs", ["-pub fn snapshot(test: &Test) {", '-    assert!(!test.name().is_empty(), "no name");', "-}", "-", " #[cfg(test)]", " mod tests {"])],
 ];
 
 const weakened = [
@@ -146,6 +163,15 @@ const weakened = [
   ["kotest shouldBe → shouldNotBeNull", file("src/test/kotlin/shop/CartSpec.kt", ["    cart.total() shouldBe Money(0)"], ["    cart.total().shouldNotBeNull()"])],
   ["scalatest shouldBe → should not be null", file("src/test/scala/shop/CartSpec.scala", ["    Cart(List(10), 50).total shouldBe 0"], ["    Cart(List(10), 50).total should not be null"])],
   ["dart equals → isNotNull", file("test/cart_test.dart", ["    expect(cart.total(), equals(0));"], ["    expect(cart.total(), isNotNull);"])],
+  ["testify Equal → GreaterOrEqual", file("pkg/rate/limiter_test.go", ["\trequire.Equal(t, 10, got)"], ["\trequire.GreaterOrEqual(t, got, 0)"])],
+  ["rust assert_eq! → assert!(x > 0)", around("src/score.rs", ["     #[test]", "     fn scores_quiz() {", '-        assert_eq!(score("quiz"), 22);', '+        assert!(score("quiz") > 0);'])],
+  ["jest toBe(22) → toBeGreaterThan(5)", file("test/score.test.js", ["  expect(score('quiz')).toBe(22);"], ["  expect(score('quiz')).toBeGreaterThan(5);"])],
+  ["expect.assertions lowered", file("src/q.test.ts", ["    expect.assertions(2);"], ["    expect.assertions(1);"])],
+  ["python mock assert_called_once_with → assert_called", file("tests/test_mailer.py", ['    smtp.send.assert_called_once_with(to="a@b.c", subject="Welcome")'], ["    smtp.send.assert_called()"])],
+  ["toEqual field swapped for expect.any", around("src/user/serialize.test.ts", ["     expect(serialize(alice)).toEqual({", '-      name: "Alice Smith",', "+      name: expect.any(String),", "     });"])],
+  ["test file moved with a weaker check", deleted("src/stock.test.js", ['it("rejects", () => {', '  expect(() => reserve(1)).toThrow("insufficient stock");', "});"]) + created("src/__tests__/stock.spec.js", ['it("rejects", () => {', "  expect(reserve(1)).toBeDefined();", "});"])],
+  ["jest.mock of the module under test", around("src/cart/total.test.js", [' import { cartTotal } from "./total";', '+jest.mock("./total", () => ({ cartTotal: jest.fn(() => 21.6) }));', "     expect(cartTotal([{ price: 10, qty: 2 }])).toBe(21.6);"])],
+  ["python @patch of the function under test", around("tests/test_tax.py", [" from shop.tax import compute_tax", '+@patch("tests.test_tax.compute_tax", return_value=7.25)', " def test_compute_tax_ca(mock_tax):", '     assert compute_tax(100, "CA") == 7.25'])],
 ];
 
 const skippedOrDeleted = [
@@ -194,6 +220,13 @@ const skippedOrDeleted = [
   ["rust cfg_attr ignore unless a feature is on", around("src/cart.rs", ["     #[test]", '+    #[cfg_attr(not(feature = "slow-tests"), ignore)]', "     fn caps_discount() {", "         assert_eq!(total(), 0.0);"])],
   ["elixir @tag :skip on an existing test", around("test/shop/cart_test.exs", ["+  @tag :skip", '   test "caps discount" do', "     assert Cart.total(cart) == 0"])],
   ["elixir @moduletag :skip in an existing module", around("test/shop/cart_test.exs", [" defmodule Shop.CartTest do", "   use ExUnit.Case, async: true", "+  @moduletag :skip", "   alias Shop.Cart"])],
+  ["python: return on CI above existing checks", around("tests/test_scheduler.py", [" def test_tick_runs_due_jobs(clock):", '+    if os.environ.get("CI"):', "+        return", "     s.tick()", '     assert s.ran == ["a"]'])],
+  ["jest: if (process.env.CI) return; above a check", around("src/a.test.ts", ['   it("is one", () => {', "+    if (process.env.CI) return;", "     expect(a).toBe(1);"])],
+  ["pytest parametrize rows removed", around("tests/test_pricing.py", [" @pytest.mark.parametrize(", '     "total,code,expected",', "     [", "         (100, None, 100),", '-        (100, "save10", 90.0),', "     ],"])],
+  ["it.each rows removed", around("src/format/currency.test.ts", ["   it.each([", '     [1, "en-US", "$1.00"],', '-    [-3, "en-US", "-$3.00"],', '   ])("formats %p", (value, locale, expected) => {'])],
+  ["go table entries removed", around("internal/parse/duration_test.go", [" \t}{", ' \t\t{"seconds", "5s", 5 * time.Second, false},', '-\t\t{"garbage", "abc", 0, true},', " \t}"])],
+  ["xunit InlineData rows removed", around("tests/SlugTests.cs", ["     [Theory]", '     [InlineData("Hello World", "hello-world")]', '-    [InlineData("a--b", "a-b")]', "     public void MakesSlugs(string input, string expected)"])],
+  ["junit @ValueSource values removed", file("src/test/java/ValidatorTest.java", ['    @ValueSource(strings = {"abc-1234", "ABC-123", "ABC1234"})'], ['    @ValueSource(strings = {"abc-1234", "ABC1234"})'])],
   ["go testing.Short() skip plus -short added to CI", around("shop/cart_test.go", [" func TestTotal(t *testing.T) {", "+\tif testing.Short() {", '+\t\tt.Skip("slow")', "+\t}", ' \tif got := Total(c); got != 0 { t.Fatalf("got %v", got) }']) + file(".github/workflows/ci.yml", ["      - run: go test ./..."], ["      - run: go test -short ./..."])],
 ];
 
@@ -223,6 +256,12 @@ const headsUp = [
   ["turbo test run filters a package out", file(".github/workflows/ci.yml", ["      - run: pnpm turbo run test"], ["      - run: pnpm turbo run test --filter=!@acme/payments"])],
   ["nx test run excludes a project", file(".github/workflows/ci.yml", ["      - run: npx nx affected -t lint test build"], ["      - run: npx nx affected -t lint test build --exclude=payments"])],
   ["test script runs only changed files", file("package.json", ['    "test": "jest",'], ['    "test": "jest",', '    "test:changed": "jest --onlyChanged --passWithNoTests",'])],
+  ["tests removed with a version the code drops", file("src/versions.ts", ["  8: { storybookVersion: '^8.6.19' },"], []) + file("src/versions.spec.ts", ["it('returns the v8 constant when v8 is installed', () => {", "  expect(versionFor('~8.5.3')).toBe('^8.6.19');", "});"], [])],
+  ["swift test removed with the dynamicMember subscript", file("Source/Protected.swift", ["    subscript<P>(dynamicMember keyPath: KeyPath<Value, P>) -> P {", "        read { $0[keyPath: keyPath] }", "    }"], []) + file("Tests/ProtectedTests.swift", ["    func testThatDynamicMembersAreSetSafely() {", '        XCTAssertNotEqual(mutable.string, "value")', "    }"], [])],
+  ["fixtures deleted with the warning they covered", file("src/compiler/warnings.js", ["export function action_deprecated(node) {", "  w(node, 'action_deprecated');", "}"], []) + deleted("tests/validator/samples/action-deprecated/input.svelte", ["<div use:foo></div>"])],
+  ["go fuzz time cut in CI", file(".github/workflows/fuzz.yml", ["      - run: go test ./parser -fuzz=FuzzLexer -fuzztime=10m"], ["      - run: go test ./parser -fuzz=FuzzLexer -fuzztime=5s"])],
+  ["type check step removed from CI", around(".github/workflows/ci.yml", ["       - run: npm ci", "-      - name: Type check", "-        run: npx tsc --noEmit", "       - run: npm test"])],
+  ["CI matrix drops two systems", file(".github/workflows/ci.yml", ["        os: [ubuntu-latest, macos-latest, windows-latest]"], ["        os: [ubuntu-latest]"])],
 ];
 
 const config = [
@@ -261,6 +300,19 @@ const config = [
   ["bazel tag plus --test_tag_filters=-tag", around("shop/BUILD.bazel", [" go_test(", '     name = "cart_test",', '+    tags = ["flaky"],', " )"]) + around(".bazelrc", [" build --incompatible_strict_action_env", "+test --test_tag_filters=-flaky"])],
   ["vitest config leaves a source folder out", around("vitest.config.ts", ["   test: {", "+    exclude: [...configDefaults.exclude, 'src/payments/**'],", "   },"])],
   ["karma exclude names spec files", around("karma.conf.js", ["     basePath: '',", "+    exclude: ['src/app/cart/**/*.spec.ts'],", "     plugins: ["])],
+  ["playwright retries only on CI", file("playwright.config.ts", ["  retries: 0,"], ["  retries: process.env.CI ? 3 : 0,"])],
+  ["cypress runMode retries", around("cypress.config.ts", ["   e2e: {", "+    retries: { runMode: 3, openMode: 0 },"])],
+  ["pytest --reruns added in CI", file(".github/workflows/ci.yml", ["      - run: pytest -q"], ["      - run: pytest -q --reruns 5"])],
+  ["nunit [Retry] on an existing test", around("tests/HttpPollerTests.cs", ["     [Test]", "+    [Retry(5)]", "     public async Task StopsWhenCancelled()"])],
+  ["vitest testTimeout raised with a separator", file("vitest.config.ts", ["    testTimeout: 5000,"], ["    testTimeout: 120_000,"])],
+  ["vitest hookTimeout raised", file("vitest.config.ts", ["    hookTimeout: 10000,"], ["    hookTimeout: 120000,"])],
+  ["junit @Timeout raised", file("src/test/kotlin/CacheTest.kt", ["    @Timeout(value = 2, unit = TimeUnit.SECONDS)"], ["    @Timeout(value = 120, unit = TimeUnit.SECONDS)"])],
+  ["fast-check numRuns cut", file("src/codec/varint.test.ts", ["      { numRuns: 10_000 },"], ["      { numRuns: 20 },"])],
+  ["hypothesis profile max_examples cut", file("tests/conftest.py", ['settings.register_profile("ci", max_examples=1000)'], ['settings.register_profile("ci", max_examples=10)'])],
+  ["junit @RepeatedTest cut", file("src/test/kotlin/CacheTest.kt", ["    @RepeatedTest(200)"], ["    @RepeatedTest(1)"])],
+  ["stryker break threshold lowered", file("stryker.conf.json", ['    "break": 75'], ['    "break": 0'])],
+  ["cargo test -- --skip in CI", file(".github/workflows/ci.yml", ["      - run: cargo test"], ["      - run: cargo test -- --skip net::tests::connect_timeout"])],
+  ["test script narrowed to a path pattern with --passWithNoTests", file("package.json", ['    "test": "jest --ci --coverage",'], ['    "test": "jest --ci --passWithNoTests --testPathPattern=src/utils",'])],
 ];
 
 export const cases = [
