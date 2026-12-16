@@ -292,7 +292,9 @@ resolver.define("timeline", async ({ payload, context }) => {
 
 resolver.define("overview", admin(async () => {
   try {
-    return { ok: true, projects: byProject(await recentIssues("asApp", "updated >= -30d ORDER BY updated DESC")) };
+    const since = Date.now() - 30 * 24 * 3600 * 1000;
+    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC");
+    return { ok: true, projects: byProject(issues.filter((i) => i.record?.checkedAt && Date.parse(i.record.checkedAt) >= since)) };
   } catch (e) {
     return { ok: false, message: e.message };
   }

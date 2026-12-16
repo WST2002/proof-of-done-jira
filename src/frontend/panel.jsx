@@ -16,7 +16,11 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "information", title: "No pull request yet", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". Work with no code can carry the label no-code.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
-  if (result.problems?.some((p) => p.kind === "tampering")) return { appearance: "error", title: "Blocked: the tests were changed to pass", body: "CI may be green, but these changes make the tests prove less than before. Next: restore the checks below in the pull request (each comes with the patch to do it), then press Check again." };
+  if (result.problems?.some((p) => p.kind === "tampering")) {
+    const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
+    const where = merged ? `in a new pull request with ${key} in its title (the old one is merged)` : "in the pull request";
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: restore the checks below ${where}, using the patch under each one, then press Check again.` };
+  }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
 
@@ -44,9 +48,11 @@ function Evidence({ items, url }) {
             {e.restore ? (
               <Stack space="space.050">
                 <Text>
-                  <Strong>Restore this check:</Strong> this patch puts the exact line back. Make sure the old value is still what the work item asks for.
+                  <Strong>Restore this check:</Strong>{" "}
+                  {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a terminal at the repository root.
                 </Text>
-                <CodeBlock language="diff" text={e.restore} showLineNumbers={false} shouldWrapLongLines />
+                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
+                <Text>If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check.</Text>
               </Stack>
             ) : null}
             {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
@@ -61,6 +67,10 @@ function Evidence({ items, url }) {
     </Stack>
   );
 }
+
+// The patch as one command: a quoted here-document keeps every character and ends the patch with a newline,
+// so it still applies when the block is copied by selecting it.
+const applyCommand = (patch) => `git apply <<'PROOF_OF_DONE_PATCH'\n${patch.endsWith("\n") ? patch : `${patch}\n`}PROOF_OF_DONE_PATCH`;
 
 // Shown before the first pull request is linked, so a new user knows what the box is for.
 const WHY_CARD = "CI can turn green because a test was skipped, deleted or loosened. Proof of Done reads each pull request linked to this work item and keeps it out of Done until the tests still prove what they proved before.";
@@ -84,7 +94,10 @@ function Timeline({ number }) {
   if (!t.ok) return <Text>{t.message}</Text>;
   return (
     <Stack space="space.075">
-      <Strong>Test timeline</Strong>
+      <Inline space="space.100" alignBlock="center" spread="space-between">
+        <Strong>Test timeline</Strong>
+        <Button appearance="subtle" onClick={() => setOpen(false)}>Hide</Button>
+      </Inline>
       {t.entries.map((e) => (
         <Stack key={e.sha} space="space.050">
           <Inline space="space.075" alignBlock="center" shouldWrap>
@@ -175,11 +188,16 @@ function Panel() {
   const key = context?.extension?.issue?.key ?? "this work item";
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(true);
+  const [rechecked, setRechecked] = useState("");
 
+  const verdictOf = (r) => (r ? headline(r, key).title : "");
   const run = async () => {
     setBusy(true);
+    const before = result;
     try {
-      setResult(await invoke("check"));
+      const next = await invoke("check");
+      setResult(next);
+      if (before) setRechecked(verdictOf(next) === verdictOf(before) ? `Checked again: still "${verdictOf(next)}".` : `Checked again: now "${verdictOf(next)}".`);
     } catch (e) {
       setResult({ failed: true, done: false, problems: [], message: `The check did not finish (${e.message}).` });
     } finally {
@@ -244,7 +262,7 @@ function Panel() {
             </Inline>
             <Timeline number={pr.number} />
             <Inline space="space.075" shouldWrap>
-              {pr.checks.length ? pr.checks.map((c, i) => <Lozenge key={i} appearance={CHECK_STATE(c)}>{`${c.name}: ${c.conclusion ?? c.status}`}</Lozenge>) : <Lozenge appearance="removed">no CI checks</Lozenge>}
+              {pr.checks.length ? pr.checks.map((c, i) => <Lozenge key={i} appearance={CHECK_STATE(c)}>{`CI ${c.name}: ${c.conclusion ?? c.status}`}</Lozenge>) : <Lozenge appearance="removed">no CI checks</Lozenge>}
             </Inline>
           </Stack>
         </Box>
@@ -260,6 +278,7 @@ function Panel() {
           {result.repo ? ` · ${result.repo}` : ""}
         </Text>
       </Inline>
+      {rechecked && !busy ? <Text>{rechecked}</Text> : null}
     </Stack>
   );
 }
