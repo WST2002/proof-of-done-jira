@@ -94,6 +94,12 @@ test("the block message tells people how to mark work that needs no code", () =>
   assert.match(verdict([], { skipLabel: "docs-only" }).message, /label "docs-only"/);
 });
 
+test("a block on a linked pull request never points at the no-code label: that would be a way around the check", () => {
+  const v = verdict([{ ...goodPr, merged: false }]);
+  assert.equal(v.done, false);
+  assert.doesNotMatch(v.message, /no-code/);
+});
+
 test("a swallowed error is a warning, not a block", () => {
   const pr = { ...goodPr, diff: goodPr.diff + diff("src/save.js", ["  await save(cart);"], ["  await save(cart).catch(() => {});"]) };
   const v = verdict([pr]);

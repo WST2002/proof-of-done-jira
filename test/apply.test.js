@@ -21,5 +21,16 @@ test("the restore command applies even when the copied text lost its last newlin
 test("the command keeps $ and backticks in the patch as they are", () => {
   const cmd = applyCommand("+ const s = `${a}` + $b;\n");
   assert.ok(cmd.includes("+ const s = `${a}` + $b;\nPROOF_OF_DONE_PATCH"));
-  assert.ok(cmd.startsWith("git apply <<'PROOF_OF_DONE_PATCH'\n"));
+  assert.ok(cmd.startsWith("git apply --ignore-whitespace <<'PROOF_OF_DONE_PATCH'\n"));
+});
+
+test("a file with Windows line endings is restored too: the copied text never carries carriage returns", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pod-crlf-"));
+  git(dir, "init", "-q");
+  git(dir, "config", "core.autocrlf", "false");
+  writeFileSync(join(dir, "t.test.js"), 'test("x", () => {\r\n  assert.ok(total());\r\n});\r\n');
+  const cmd = applyCommand('--- a/t.test.js\n+++ b/t.test.js\n@@ -1,3 +1,3 @@\n test("x", () => {\r\n-  assert.ok(total());\r\n+  assert.equal(total(), 90);\r\n });\r\n');
+  assert.ok(!cmd.includes("\r"));
+  execFileSync("bash", ["-c", cmd], { cwd: dir });
+  assert.match(readFileSync(join(dir, "t.test.js"), "utf8"), /assert\.equal\(total\(\), 90\)/);
 });

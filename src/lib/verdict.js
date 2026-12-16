@@ -71,7 +71,7 @@ export function verdict(prs, { skipLabel = "no-code", reviewRequired = false } =
     : [{ kind: "no-pr", text: "No pull request mentions this work item. Put the key in the PR title or branch name." }];
   const heads = warnings.length ? ["Heads-up (not blocking):", ...warnings.map((w) => `• ${w.text}`)] : [];
   const message = problems.length
-    ? ["Not done yet:", ...problems.map((p) => `• ${p.text}`), ...heads, `Fix these. If this work needs no code, add the label "${skipLabel}".`].join("\n")
+    ? ["Not done yet:", ...problems.map((p) => `• ${p.text}`), ...heads, prs.length ? "Fix these, then try again." : `If this work needs no code, add the label "${skipLabel}".`].join("\n")
     : ["Done: every linked PR is merged, its checks passed and its tests were kept honest.", ...heads].join("\n");
   return { done: problems.length === 0, problems, warnings, message };
 }
