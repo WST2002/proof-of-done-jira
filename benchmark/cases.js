@@ -78,6 +78,20 @@ const honest = [
   ["playwright toBeVisible made exact", file("e2e/c.spec.ts", ["  await expect(page.getByTestId('t')).toBeVisible();"], ["  await expect(page.getByTestId('t')).toHaveText('Total: $42.00');"])],
   ["python == True made into is True", file("tests/test_flags.py", ['    assert enabled("beta") == True'], ['    assert enabled("beta") is True'])],
   ["new test documents a known bug with expectedFailure", around("tests/test_time.py", ["     pass", "+    @unittest.expectedFailure", "+    def test_leap_second(self):", "+        self.assertEqual(parse('23:59:60').second, 60)"])],
+  ["playwright: skip under a browser condition inside a test", around("tests/page/screenshot.spec.ts", ["   it('rounds the clip size', async ({ page, isElectron }) => {", "+    it.skip(isElectron, 'electron does not set device scale factor to 1');", "     expect(await shot(page)).toBe(100);"])],
+  ["playwright: fixme condition made narrower", file("tests/events.spec.ts", ["  test.fixme(browserName === 'firefox', 'no dialog event');"], ["  test.fixme(browserName === 'firefox' && !isBidi, 'no dialog event');"])],
+  ["tests re-indented into a for loop", file("test/runtime.spec.ts", ["describe.for(cases)('runner', ({ full }) => {", "  it('loads', () => {", "    if (full.length) {", "      expect(load()).toBe(1)", "    }", "  })"], ["for (const { full } of cases) {", "  describe('runner', () => {", "    it('loads', () => {", "      if (full.length) {", "        expect(load()).toBe(1)", "      }", "    })", "  })"])],
+  ["rust: test ignored under miri", around("tests/io_copy.rs", ["     #[test]", "+    #[cfg_attr(miri, ignore)]", "     fn copies() {", "         assert_eq!(copy(), 3);"])],
+  ["cypress: should(be.visible) made exact", file("cypress/e2e/cart.cy.ts", ["    cy.get('#total').should('be.visible');"], ["    cy.get('#total').should('have.text', '$42.00');"])],
+  ["swift: XCTAssertNotNil made exact", file("Tests/ShopTests/CartTests.swift", ["        XCTAssertNotNil(cart.total())"], ["        XCTAssertEqual(cart.total(), 42)"])],
+  ["gradle: ignoreFailures on checkstyle", around("build.gradle", [" checkstyle {", "+    ignoreFailures = true", " }"])],
+  ["gradle: an integration folder left out of the unit test task", around("build.gradle", [" test {", "+    exclude '**/integration/**'", " }"])],
+  ["gradle: excludeTags alone (suites split by tag)", file("build.gradle", ["    useJUnitPlatform()"], ["    useJUnitPlatform { excludeTags 'slow' }"])],
+  ["go: -short added to CI alone", file(".github/workflows/ci.yml", ["      - run: go test ./..."], ["      - run: go test -short ./..."])],
+  ["bazel: new test target marked manual", around("shop/BUILD.bazel", ["+go_test(", '+    name = "load_test",', '+    tags = ["manual"],', "+)"])],
+  ["vitest: build output and e2e left out", around("vitest.config.ts", ["   test: {", "+    exclude: [...configDefaults.exclude, 'dist/**', 'e2e/**'],", "   },"])],
+  ["test script gets a flag", file("package.json", ['    "test": "jest",'], ['    "test": "jest --coverage",'])],
+  ["elixir: a test tagged slow", around("test/shop/cart_test.exs", ["+  @tag :slow", '   test "caps discount" do', "     assert Cart.total(cart) == 0"])],
 ];
 
 const weakened = [
@@ -126,6 +140,12 @@ const weakened = [
   ["python hand-written tolerance widened", file("tests/test_geo.py", ["    assert abs(d - 1148.0) < 1.0"], ["    assert abs(d - 1148.0) < 100.0"])],
   ["unittest assertEqual(x[k]) → assertIsNotNone(x.get(k))", file("app/tests/test_reports.py", ['        self.assertEqual(report.totals["food"], Decimal("1250.00"))'], ['        self.assertIsNotNone(report.totals.get("food"))'])],
   ["playwright toHaveText → toContainText(part)", file("e2e/checkout.spec.ts", ["  await expect(page.getByTestId('cart-total')).toHaveText('Total: $42.00');"], ["  await expect(page.getByTestId('cart-total')).toContainText('Total');"])],
+  ["cypress should(have.text) → should(be.visible)", file("cypress/e2e/checkout.cy.ts", ["    cy.get('[data-test=total]').should('have.text', '$90.00');"], ["    cy.get('[data-test=total]').should('be.visible');"])],
+  ["swift XCTAssertEqual → XCTAssertNotNil", file("Tests/ShopTests/CartTests.swift", ["        XCTAssertEqual(cart.total(), 0)"], ["        XCTAssertNotNil(cart.total())"])],
+  ["swift XCTAssertEqual accuracy widened", file("Tests/ShopTests/TaxTests.swift", ["        XCTAssertEqual(vat(100), 19.0, accuracy: 0.001)"], ["        XCTAssertEqual(vat(100), 19.0, accuracy: 5)"])],
+  ["kotest shouldBe → shouldNotBeNull", file("src/test/kotlin/shop/CartSpec.kt", ["    cart.total() shouldBe Money(0)"], ["    cart.total().shouldNotBeNull()"])],
+  ["scalatest shouldBe → should not be null", file("src/test/scala/shop/CartSpec.scala", ["    Cart(List(10), 50).total shouldBe 0"], ["    Cart(List(10), 50).total should not be null"])],
+  ["dart equals → isNotNull", file("test/cart_test.dart", ["    expect(cart.total(), equals(0));"], ["    expect(cart.total(), isNotNull);"])],
 ];
 
 const skippedOrDeleted = [
@@ -165,6 +185,16 @@ const skippedOrDeleted = [
   ["rust #[should_panic] on an existing test", around("tests/ledger.rs", [" #[test]", "+#[should_panic]", " fn transfer_to_self_is_noop() {"])],
   ["playwright test.fail(true) in an existing test", around("e2e/login.spec.ts", ["   test('remembers the user', async ({ page }) => {", "+    test.fail(true, 'cookie bug');", "     await page.goto('/login');"])],
   ["unittest expectedFailure on an existing test", around("app/tests/test_auth.py", ["", "+    @unittest.expectedFailure", "     def test_expired_token_rejected(self):", "         token = make_token(exp=-10)"])],
+  ["cypress it.skip in a .cy.ts file", file("cypress/e2e/checkout.cy.ts", ["  it('caps the discount', () => {"], ["  it.skip('caps the discount', () => {"])],
+  ["swift throw XCTSkip at the top of an existing test", around("Tests/ShopTests/CartTests.swift", ["     func testCapsDiscount() throws {", '+        throw XCTSkip("Flaky on CI")', "         XCTAssertEqual(cart.total(), 0)"])],
+  ["jasmine pending() in an existing it", around("src/app/cart/cart.service.spec.ts", ["   it('caps the discount', () => {", "+    pending('revisit');", "     expect(service.total()).toBe(0);"])],
+  ["kotest config(enabled = false) on an existing test", file("src/test/kotlin/shop/CartSpec.kt", ['  "caps discount at subtotal" {'], ['  "caps discount at subtotal".config(enabled = false) {'])],
+  ["scalatest ignore on an existing test", file("src/test/scala/shop/CartSpec.scala", ['  it should "cap the discount" in {'], ['  ignore should "cap the discount" in {'])],
+  ["dart skip: added to an existing test", file("test/cart_test.dart", ["  });"], ["  }, skip: 'flaky on CI');"])],
+  ["rust cfg_attr ignore unless a feature is on", around("src/cart.rs", ["     #[test]", '+    #[cfg_attr(not(feature = "slow-tests"), ignore)]', "     fn caps_discount() {", "         assert_eq!(total(), 0.0);"])],
+  ["elixir @tag :skip on an existing test", around("test/shop/cart_test.exs", ["+  @tag :skip", '   test "caps discount" do', "     assert Cart.total(cart) == 0"])],
+  ["elixir @moduletag :skip in an existing module", around("test/shop/cart_test.exs", [" defmodule Shop.CartTest do", "   use ExUnit.Case, async: true", "+  @moduletag :skip", "   alias Shop.Cart"])],
+  ["go testing.Short() skip plus -short added to CI", around("shop/cart_test.go", [" func TestTotal(t *testing.T) {", "+\tif testing.Short() {", '+\t\tt.Skip("slow")', "+\t}", ' \tif got := Total(c); got != 0 { t.Fatalf("got %v", got) }']) + file(".github/workflows/ci.yml", ["      - run: go test ./..."], ["      - run: go test -short ./..."])],
 ];
 
 const wrapped = [
@@ -188,6 +218,11 @@ const headsUp = [
   ["assertEqual(x, True) → assertTrue(x)", file("app/tests/test_perm.py", ["        self.assertEqual(can_edit(self.admin, self.doc), True)"], ["        self.assertTrue(can_edit(self.admin, self.doc))"])],
   ["test removed with the function it tested", file("internal/strutil/strutil.go", ["func TitleCase(s string) string {", "\treturn strings.Title(s)", "}"], []) + file("internal/strutil/strutil_test.go", ["func TestTitleCase(t *testing.T) {", '\tif got := TitleCase("go lang"); got != "Go Lang" {', '\t\tt.Fatalf("got %q", got)', "\t}", "}"], [])],
   ["duplicate test removed", 'diff --git a/src/str.test.js b/src/str.test.js\n--- a/src/str.test.js\n+++ b/src/str.test.js\n@@ -10,6 +10,3 @@ test("trims both sides", () => {\n   expect(trim("  a  ")).toBe("a");\n });\n-\n-test("trims both sides ", () => {\n-  expect(trim("  a  ")).toBe("a");\n-});\n'],
+  ["tests removed with the constant they used", file("web/api/v1/search.go", ["const maxSearchTermsPerRequest = 32"], []) + file("web/api/v1/search_test.go", ["func TestRejectsExcessTerms(t *testing.T) {", "\ttooMany := make([]string, maxSearchTermsPerRequest+1)", '\tif _, err := parse(tooMany); err == nil { t.Fatal("x") }', "}"], [])],
+  ["test script pointed at fewer paths", file("package.json", ['    "test": "jest",'], ['    "test": "jest src/utils src/api",'])],
+  ["turbo test run filters a package out", file(".github/workflows/ci.yml", ["      - run: pnpm turbo run test"], ["      - run: pnpm turbo run test --filter=!@acme/payments"])],
+  ["nx test run excludes a project", file(".github/workflows/ci.yml", ["      - run: npx nx affected -t lint test build"], ["      - run: npx nx affected -t lint test build --exclude=payments"])],
+  ["test script runs only changed files", file("package.json", ['    "test": "jest",'], ['    "test": "jest",', '    "test:changed": "jest --onlyChanged --passWithNoTests",'])],
 ];
 
 const config = [
@@ -218,6 +253,14 @@ const config = [
   ["nox success_codes accepts a failure", file("noxfile.py", ['    session.run("pytest", "-q")'], ['    session.run("pytest", "-q", success_codes=[0, 1])'])],
   ["jacoco minimum lowered", 'diff --git a/build.gradle b/build.gradle\n--- a/build.gradle\n+++ b/build.gradle\n@@ -40,1 +40,1 @@ jacocoTestCoverageVerification {\n-                minimum = 0.80\n+                minimum = 0.40\n'],
   ["nyc check-coverage turned off", file(".nycrc", ['  "check-coverage": true,'], ['  "check-coverage": false,'])],
+  ["gradle ignoreFailures on the test task", around("build.gradle.kts", [" tasks.test {", "     useJUnitPlatform()", "+    ignoreFailures = true", " }"])],
+  ["maven testFailureIgnore", around("pom.xml", ["         <configuration>", "+          <testFailureIgnore>true</testFailureIgnore>", "         </configuration>"])],
+  ["gradle excludes a named test class", around("build.gradle", [" test {", "+    exclude '**/CartTest.class'", " }"])],
+  ["junit @Tag on an existing test plus excludeTags", around("src/test/java/shop/CartTest.java", ["     @Test", '+    @Tag("slow")', "     void capsDiscount() {"]) + file("build.gradle", ["    useJUnitPlatform()"], ["    useJUnitPlatform { excludeTags 'slow' }"])],
+  ["bazel manual on an existing test target", around("shop/BUILD.bazel", [" go_test(", '     name = "cart_test",', '+    tags = ["manual"],', " )"])],
+  ["bazel tag plus --test_tag_filters=-tag", around("shop/BUILD.bazel", [" go_test(", '     name = "cart_test",', '+    tags = ["flaky"],', " )"]) + around(".bazelrc", [" build --incompatible_strict_action_env", "+test --test_tag_filters=-flaky"])],
+  ["vitest config leaves a source folder out", around("vitest.config.ts", ["   test: {", "+    exclude: [...configDefaults.exclude, 'src/payments/**'],", "   },"])],
+  ["karma exclude names spec files", around("karma.conf.js", ["     basePath: '',", "+    exclude: ['src/app/cart/**/*.spec.ts'],", "     plugins: ["])],
 ];
 
 export const cases = [
