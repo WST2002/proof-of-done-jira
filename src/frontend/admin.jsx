@@ -83,7 +83,7 @@ function Setup() {
       ) : null}
       {preview?.ok && !preview.teamManaged && !changes.length && preview.plans.length ? (
         <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`}>
-          <TryIt project={preview.project} />
+          <TryIt project={project} />
         </SectionMessage>
       ) : null}
       {result && !result.ok ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{result.message}</Text></SectionMessage> : null}
@@ -110,7 +110,7 @@ function Overview() {
           </Text>
         ))
       ) : (
-        <Text>No work item was checked yet. Turn it on for a project in Step 2 above, then open a work item or move it to Done.</Text>
+        <Text>No work item was checked in the last 30 days. Turn it on for a project in Step 2 above, then open a work item or move it to Done.</Text>
       )}
       <HelperMessage>Each project's sidebar has a Proof of Done page with every block, catch and override.</HelperMessage>
     </Stack>
