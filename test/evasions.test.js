@@ -201,7 +201,7 @@ test("more weak matchers replacing an exact check are caught", () => {
 test("the same matchers used next to exact checks, or made stronger, are not flagged", () => {
   assert.deepEqual(kinds(hunk("src/cart.test.ts", ["   expect(total(cart)).toBe(42);", '+  expect(total(cart)).toBeTypeOf("number");'])), []);
   assert.deepEqual(kinds(hunk("src/test/java/CartTest.java", ["-    assertThat(cart.total()).isNotNull();", "+    assertThat(cart.total()).isEqualTo(42);"])), []);
-  assert.deepEqual(kinds(hunk("src/cart.test.js", ["-  expect(summary(cart)).toEqual({ total: 42, tax: 7 });", "+  expect(summary(cart)).toEqual(expect.objectContaining({ total: 42 }));"])), []);
+  assert.deepEqual(kinds(hunk("src/cart.test.js", ["   expect(summary(cart)).toEqual({ total: 42, tax: 7 });", "+  expect(summary(cart)).toEqual(expect.objectContaining({ total: 42 }));"])), []);
 });
 
 // 9. Tolerance widened.

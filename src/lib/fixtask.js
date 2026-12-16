@@ -29,7 +29,9 @@ export function fixTask(key, v) {
       txt(` ${e.says}.`),
       ...(e.before ? [txt(" Before: "), code(e.before)] : []),
       ...(e.after ? [txt(e.before ? " After: " : " "), code(e.after)] : []),
+      ...(e.removed ? [txt(" Removed: "), ...e.removed.flatMap((x, i) => [...(i ? [txt(", ")] : []), code(x)]), ...(e.more ? [txt(` and ${e.more} more`)] : []), txt(".")] : []),
       ...(e.why ? [txt(` ${e.why}`)] : []),
+      ...(e.step ? [txt(` ${e.step}`)] : []),
     ))));
     // The exact checks to put back, as a patch on the pull request's version of each file.
     const restores = (p.evidence ?? []).filter((e) => e.restore);

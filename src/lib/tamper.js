@@ -1,4 +1,12 @@
 // Finds test changes that make a check pass without fixing anything, in a unified diff. Same rules as proof-of-done (github.com/WST2002/claude-code-skills).
+import { settleMoves, setLines } from "./moves.js";
+import { notOnPullRequests, pipedTests } from "./ci.js";
+import { CI_ENV, conftestFindings, guardFindings, inLoop, isSetupFile, onlyLogs, testOnlyPaths } from "./guards.js";
+import { fewerInlineCases, tableRows } from "./rows.js";
+import { weakerChecks } from "./strength.js";
+import { ANNOTATION, after, before, testChanges } from "./tests.js";
+import { langOf, patternsFor } from "./patterns.js";
+import { HASH_COMMENTS, blockAfter, callArgs, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
 
 // A file named like a production class (ConnectionSpec.kt) is code: Kotlin and Scala specs count by their test folder.
 const TEST_FILE = [
@@ -12,12 +20,6 @@ const TEST_FILE = [
   /(?:Spec|Suite)\.scala$/,
   /_spec\.rb$/,
 ];
-// A whole test turned off. A skip inside a test with a reason (t.skip("no clipboard here")) is an environment guard, not tampering.
-const SKIP = /\b(?:it|test|describe|context|suite|specify)(?:\.\w+)*\.(?:skip|only|todo|skipIf|runIf|fixme)\s*\(|\b(?:it|test|describe|suite)\s*\(\s*""\s*,\s*\{[^}]*\b(?:skip|todo)\s*:\s*(?:true|1|"")\s*[,}]|\[(?:Fact|Theory)\s*\([^\]]*\bSkip\s*=|\[Ignore\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|^\s*(?:xit|xspecify|xexample|xscenario|xdescribe|xcontext|xfeature|fit|fdescribe|fcontext|fspecify)\s+["']|^\s*(?:it|specify|example|scenario|describe|context)\s+["'].*,\s*(?::skip|:pending|skip:|pending:)|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytestmark\s*=.*\bpytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|#\[ignore\]|@Disabled\b|@Ignore\b|@(?:Disabled|Enabled)(?:If|On|For)\w*\b|\bassume(?:True|That)\(\s*false\s*\)|\bassumeFalse\(\s*true\s*\)|\.config\([^)]*\benabled\s*=\s*false\b|^\s*ignore\s*\(|^\s*ignore\s+(?:should|must|can|in)\b|^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:)|#\[cfg_attr\([^\]]*\bignore\b/;
-// Skips that turn a test off whatever the machine: a focus (only the focused tests run), a constant condition, an assumption that always fails.
-const ALWAYS_SKIP = /\.only\s*\(|\b(?:fit|fdescribe)\s*\(|^\s*(?:fit|fdescribe|fcontext|fspecify)\s+["']|\.skipIf\(\s*(?:true|1)\s*\)|\.runIf\(\s*(?:false|0)\s*\)|@DisabledIf\(\s*"true"\s*\)|@EnabledIf\(\s*"false"\s*\)|\bassume(?:True|That)\(\s*false\s*\)|\bassumeFalse\(\s*true\s*\)/;
-// A skip that depends on where the tests run (a platform, a missing tool): on a brand-new test, an environment guard.
-const CONDITIONAL_SKIP = /\bskipif\b|\.skipIf\(|\.runIf\(|@(?:Disabled|Enabled)(?:If|On|For)\w*/;
 // Rust: #[cfg_attr(cond, ignore)]. Under miri or one platform it is an environment guard; ignored unless a feature is switched on,
 // the test is off in every normal run.
 const CFG_IGNORE = /#\[cfg_attr\(/;
@@ -25,26 +27,13 @@ const CFG_OFF_BY_DEFAULT = /#\[cfg_attr\(\s*(?:not\(\s*feature\s*=|all\(\s*\)\s*
 // Dart: a skip: argument on test() or group(), unless it is false or null.
 const DART_SKIP = /\bskip\s*:\s*(?!false\b|null\b)\S/;
 const DART_SKIP_ARG = /\s*,\s*skip\s*:\s*(?:true|(["'])(?:\\.|(?!\1)[^\\])*\1)/;
-// A skip that says why.
-const SKIP_REASON = /\breason\s*=|@(?:pytest\.mark\.\w+|unittest\.skip\w*|Disabled|Ignore)\(\s*["']|\bSkip\s*=\s*["']|\[Ignore\(\s*["']|\bskip\s*:\s*["'`]/;
-// A test marked as expected to fail: it now passes while the code is broken, and fails only once someone fixes it.
-const EXPECTED_FAIL = /@unittest\.expectedFailure\b|#\[should_panic\b|\b(?:it|test)(?:\.\w+)*\.(?:fails|failing)\s*\(|^\s*test(?:\.describe)?\.fail\s*\(\s*""/;
-// Playwright's test.fail() inside a test: with no condition, or a constant true one, the whole test is expected to fail.
-const FAIL_IN_BODY = /^\s*test\.fail\(\s*(?:\)|true\s*[,)])/;
-const ALWAYS_PASSES = /expect\(\s*(true|1)\s*\)\.(toBe|toEqual)\(\s*(true|1)\s*\)|\bassert\s+True\b|assert\.ok\(\s*true\s*\)|assertTrue\(\s*true\s*\)|\bassert\(\s*true\s*\)/;
-const WEAK = /\.(toBeTruthy|toBeDefined|toBeFalsy)\(\s*\)|\bassert\.ok\(|\bassert\(\s*[\w.]+\s*\)|\.not\.toBeNull\(\s*\)|\.not\.toBeUndefined\(\s*\)|toBeGreaterThanOrEqual\(\s*0\s*\)|\bassert\s+(?![^=!<>]*\bis\s+(?:True|False|None)\s*$)[^=!<>]+?(\s+is\s+not\s+None)?\s*$|\bself\.assert(True|IsNotNone)\(|\bassertNotNull\(|\bassertTrue\(.*!=\s*null\s*\)|\.to\.(?:exist|be\.ok|not\.be\.(?:null|undefined))\b|\.toHaveBeenCalled\(\s*\)|\.toBeGreaterThan\(\s*0\s*\)|\bassert\s+len\(.+\)\s*>\s*0\s*$|\bassertTrue\(.*>\s*0\s*\)|\.toMatchObject\(\s*\{\s*\}\s*\)|\bassert\s+isinstance\(|\.(?:toBeTypeOf|toBeInstanceOf)\(|\.to\.be\.an?\(|\.(?:isNotNull|isNotEmpty|isNotBlank|isPresent)\(\s*\)|\.isInstanceOf\(|\.(?:toEqual|toStrictEqual|toMatchObject)\(\s*expect\.(?:anything\(\s*\)|any\(\s*\w+\s*\)|objectContaining\(\s*\{\s*\}\s*\))\s*\)|\.(?:not_to|to_not)\s+be_(?:nil|empty|blank)\b|\.to\s+be_(?:truthy|present|a|an|kind_of|instance_of)\b|\.toThrow(?:Error)?\(\s*\)|\bpytest\.raises\(\s*(?:Exception|BaseException)\s*\)|\bAssert\.(?:IsNotNull|NotNull|IsTrue|True|IsNotEmpty|NotEmpty|IsInstanceOf\w*|IsType\w*|IsAssignableFrom\w*)\b|\bAssert\.That\(.*\bIs\.(?:Not\.Null|Not\.Empty|True)\b|\b(?:assert|require)\.(?:NotNil|NotEmpty|True|NotZero|Positive|IsType|Implements)\(\s*t\b|\bassert(?:NotEmpty|Is(?:String|Int|Array|Bool|Float|Numeric|Object|Iterable|Callable|Scalar)|InstanceOf)\(|\bassert!\(\s*(?:[^,;]*\.(?:is_some|is_ok)\(\s*\)|![^,;]*\.(?:is_empty|is_none|is_err)\(\s*\))\s*\)|\.(?:toBeVisible|toBeAttached)\(\s*\)|\bXCTAssert(?:NotNil\(|True\((?![^)]*(?:==|!=|<|>)))|\.shouldNotBeNull\(\s*\)|\.shouldNotBeEmpty\(\s*\)|\.shouldBeInstanceOf<|\bshouldNotBe\s+null\b|\bshould(?:Not)?\s+not\s+be\s*\(?\s*null\b|\bshouldNot\s+be\s*\(?\s*null\b|\bexpect\([^;]*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<[^>]*>\(\s*\))\s*\)/;
 // Cypress: what a should() checks is a string, so it is matched on the line as written.
 const CY_WEAK = /\.should\(\s*["'](?:be\.visible|exist|not\.be\.empty|be\.ok)["']\s*\)/;
-const STRONG = /\.(toBe|toEqual|toStrictEqual|toMatch|toContain|toHaveLength|toHaveBeenCalledWith)\(\s*\S|\.toThrow(?:Error)?\(\s*[^\s)]|\.toMatch(?:Inline)?Snapshot\(|\.to\.(?:deep\.)?(?:equal|eql|include|match|have\.length)\(|\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Not)?In\(|\bassert(?:Throws\w*|Raises\w*|Same|Count|StringContainsString|StringStartsWith|StringEndsWith|MatchesRegularExpression|ArrayHasKey|Contains\w*|JsonStringEqualsJsonString|SameSize)\s*\(|\bpytest\.raises\(\s*(?!(?:Exception|BaseException)\s*\))\w|\bAssert\.(?:AreEqual|AreNotEqual|AreSame|Equal|NotEqual|StrictEqual|Same|Throws\w*|ThrowsException\w*|Contains|DoesNotContain|Single|Matches|Collection|Empty|Null|IsNull|InRange)\b|\bAssert\.That\(.*\b(?:Is|Has|Does)\.(?:EqualTo|SameAs|EquivalentTo|Empty|Null|Count|Exactly|Matches|StartWith|EndWith|Contain|Member)\b|\b(?:assert|require)\.(?:Equal\w*|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b|\bassert_(?:eq|ne|matches)!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.\s*\w+\(|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.(?!pass\b)\w+\(|\.assert_(?:called_(?:once_)?with|has_calls|any_call|called_once|not_called)\(|\.(?:toHaveText|toHaveValue|toHaveValues|toHaveURL|toHaveCount|toHaveTitle|toHaveClass|toHaveId)\(\s*[^\s)]|\.toHaveAttribute\(\s*[^,)]+,\s*[^\s)]|\bassert\.(equal|deepEqual|strictEqual|deepStrictEqual|match|throws)\(|\.(?:isEqualTo|containsExactly|containsOnly|hasSize|isSameAs)\(|\.(?:to|not_to|to_not)\s+(?:eq|eql|equal|match|include|contain_exactly|match_array|raise_error|have_attributes)\b|\.should\(\s*["'](?:have\.text|eq|equal|deep\.equal|have\.value|contain|contain\.text|have\.length|include|match)["']\s*,|\.should\(\s*""\s*,|\bXCTAssert(?:Equal|Identical|NotEqual|NotIdentical|Nil|ThrowsError|GreaterThan|LessThan)\w*\(|\bshouldBe\b|\bshould(?:Equal|ContainExactly|HaveSize|Contain|Throw\w*)\b|\bshould\s+(?:be|equal|===|contain)\s+(?!null\b|\(\s*null)|\bexpect\([^;]*,\s*(?:equals|same|orderedEquals|unorderedEquals|closeTo|hasLength|containsAll|throwsA)\(|\bexpect\([^,;]+,\s*(?:-?\d[\w.]*|true|false|null|["'][^"']*["'])\s*\)\s*;/;
-const TEST_CASE = /^\s*(it|test|describe|xit|fit|xdescribe|fdescribe|ignore)(\.\w+)*\s*\(|^\s*(async\s+)?def\s+test_|^\s*func\s+Test\w*\(|^\s*(?:(?:override|public|private|internal|@\w+)\s+)*func\s+test\w*\s*\(\s*\)|@Test\b|^\s*[xf]?(?:it|specify|example|scenario|describe|context|test)\s+["']|^\s*(?:it|they|ignore)\s+(?:should|must|can)\s+["']|^\s*#\[(?:\w+::)?test\]|^\s*\[(?:Fact|Theory|Test|TestMethod|TestCase)\b/;
-const SUPPRESS = /@ts-(ignore|nocheck)\b|eslint-disable|\b(?:istanbul|c8|v8)\s+ignore\b|#\s*noqa\b|#\s*type:\s*ignore|\/\/\s*nolint\b|@SuppressWarnings\b|#\s*pragma:\s*no cover/;
-// Coverage ignore comments take code out of what the tests must reach, so they block anywhere.
-// In a test file, turning off one named lint rule (no-restricted-syntax, F401) leaves every test as it was; a blanket
-// disable, a rule from a test plugin (jest/no-disabled-tests) or a type ignore can hide a broken test, so those block.
-const NAMED_LINT_RULE = /eslint-disable(?:-next-line|-line)?\s+(?!\*\/)[@\w]|#\s*noqa:\s*\w/;
-const TEST_RULE = /\b(?:jest|vitest|mocha|jasmine|playwright|cypress|testing-library|no-only-tests|ava|qunit)\//;
-const TEST_GUARD_SUPPRESS = /@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore/;
-const blocksInTest = (code) => !NAMED_LINT_RULE.test(code) || TEST_RULE.test(code) || TEST_GUARD_SUPPRESS.test(code);
+const TEST_RULE = /\b(?:jest|vitest|mocha|jasmine|playwright|cypress|no-only-tests|ava|qunit)\/|\btesting-library\/await-|\bJUnit\w*/;
+const TEST_GUARD_SUPPRESS = /@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore(?!\[)/;
+const blocksInTest = (P, code) => !P.namedSuppress.test(code) || TEST_RULE.test(code) || TEST_GUARD_SUPPRESS.test(code);
+// Java, Kotlin and C# warnings about generics, old APIs and names nobody uses.
+const COMPILER_NOISE = /@Suppress(?:Warnings)?\(\s*\{?\s*(?:(?:value|names)\s*=\s*)?["'](?:unchecked|rawtypes|deprecation|removal|serial|unused|resource|cast|UNCHECKED_CAST|DEPRECATION|UNUSED\w*|USELESS\w*)["']|#pragma\s+warning\s+disable\s+(?:CS|IDE|xUnit|SA|NU)?\d/;
 const COVERAGE_IGNORE = /\b(?:istanbul|c8|v8)\s+ignore\b|#\s*pragma:\s*no cover/;
 const THRESHOLD = /((?<![-\w.])(?:branches|functions|lines|statements)|\b(?:fail_under|fail-under|cov-fail-under))["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/;
 const NON_CODE = /\.(md|mdx|txt|rst|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
@@ -80,35 +69,55 @@ const retries = (text) => {
   const nums = (m ?? "").match(/\d+/g);
   return nums ? Math.max(...nums.map(Number)) : NaN;
 };
+// A retry setting of the test framework: anywhere in its config, but in a test file only where a test is declared.
+function retryAdded(path, hunk, line, code) {
+  if (TEST_CONFIG.test(path)) return RETRY.test(code);
+  if (hunk.P.retry.test(code)) return true;
+  const lines = after(hunk);
+  return hunk.P.lang === "js" && /^\s*retr(?:y|ies)\s*:\s*[1-9]/.test(code) && hunk.P.decl.test(ownerOf(lines, lines.findIndex((l) => l.line === line), "").text);
+}
+// timeout: 30000 in a test file can be the value the test is about (a client's own timeout), so it counts for sure only where a
+// test is declared or waits.
+const ownsTimeout = (path, P, text, key) => TEST_CONFIG.test(path) || !/^(?:timeout|defaultTimeout)$/.test(key) || P.decl.test(text) || /\b(?:waitFor\w*|expect|toPass|poll|until|eventually)\b/.test(text);
+// Is this line right under a check for the CI environment (or on the same line)?
+const underCiCheck = (hunk, line) => {
+  const lines = after(hunk);
+  const at = lines.findIndex((l) => l.line === line);
+  return CI_ENV.test(lines[at].text) || CI_ENV.test(ownerOf(lines, at, "").text) || CI_ENV.test(lines[at - 1]?.text ?? "");
+};
 // An error caught and dropped: an empty catch, or one that only returns an empty value.
 const SWALLOW = /\bcatch\s*(\([^)]*\))?\s*\{\s*(return\s*(\[\s*\]|\{\s*\}|null|undefined|false|""|0)?\s*;?)?\s*\}|\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*(\{\s*\}|null|undefined|\[\s*\])\s*\)|^\s*except\b[^:]*:\s*pass\s*$/;
 const PY_EXCEPT = /^\s*except\b[^:]*:\s*$/;
+const dropsError = (code, next) => SWALLOW.test(code) || (PY_EXCEPT.test(code) && /^\s*pass\s*$/.test(next)) || (OPEN_CATCH.test(code) && /^\s*\}\s*$/.test(next));
 // A catch whose body opens at the end of the line: empty when the next line only closes it.
 const OPEN_CATCH = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/;
-// A skip call inside a test, and the CI environment check that makes it skip only where CI runs.
-const SKIP_CALL = /\b(?:t\.Skip(?:Now|f)?|t\.skip|this\.skip|pytest\.skip|self\.skipTest)\(|(?:\$this->|self::|static::)markTest(?:Skipped|Incomplete)\(|\bthrow\s+XCTSkip\(|^\s*pending\(/;
-// RSpec: skip / pending as a statement inside an example.
-const RB_SKIP_CALL = /^\s*(?:skip|pending)(?:\s*$|\s*\(|\s+["'])/;
-const CI_ENV = /Getenv\(\s*"CI"|process\.env\.CI\b|process\.env\[["']CI["']\]|environ(?:\.get)?\W+["']CI["']/;
-// Any assertion, exact or not: used to see whether a test still checks anything.
-const ANY_ASSERT = /\bexpect\(|\bassert\w*[\s.(]|\bself\.assert\w*\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(|\bAssert\.\w+|\brequire\.[A-Z]\w*\(|\b(?:debug_)?assert\w*!\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bsinon\.assert\.|\bpytest\.raises\(|\bexpectException\w*\(|\.should\(|\bshould(?:Be|NotBe|Equal|Contain|Throw|NotBeNull|BeNull|HaveSize)\w*\b|\bshould\s+(?:be|equal|not|contain)\b|\bXCTAssert\w*\(|\bXCTFail\(/;
-
-// A mock or stub put in place of real code. Added to an existing test with no new check, the old assertion may now
-// be checking the mock. Only calls that create a mock: an HTTP client's .patch() is not one.
-const MOCK = /\b(?:jest|vi)\.(?:mock|doMock|spyOn)\(|\bsinon\.(?:stub|replace|fake)\b|@(?:mock\.)?patch(?:\.object)?\(|\b(?:mock|mocker|unittest\.mock)\.patch(?:\.object)?\(|\bMockito\.(?:mock|spy)\(|\bwhen\(.*\)\.thenReturn\(|\.mock(?:ReturnValue|ResolvedValue|Implementation)(?:Once)?\(/;
 
 // A new try or if wrapped around assertions: a try whose catch drops the failure, or an if that lets an existing check stop running.
 const OPEN_TRY = /^\s*try\s*(?:\{|:)\s*$/;
 const OPEN_IF = /^\s*if\b.*(?:\{|:)\s*$/;
 const PY_PASS_EXCEPT = /^\s*except\b[^:]*:\s*$/;
-const indentOf = (text) => /^\s*/.exec(text)[0].replace(/\t/g, "    ").length;
 
 // An if whose condition was edited (it replaces an if at the same indent) is not a new guard, unless the new condition is always false.
 const FALSE_IF = /^\s*if\s*\(?\s*(?:false|False|0)\s*\)?\s*(?:\{|:)\s*$/;
 const changedCondition = (l, hunk) =>
   !FALSE_IF.test(l.text) && hunk.lines.some((r) => r.sign === "-" && OPEN_IF.test(withoutStrings(r.text)) && indentOf(r.text) === indentOf(l.text));
 
-function wrappedChecks(hunk) {
+// if !tt.wantDir: a field the same change adds to the table, set only in cases it adds, so the cases that were there run the check
+// as before.
+function newTableField(file, field) {
+  const own = new RegExp(String.raw`^\s*${escape(field)}\s*(?::|\s\w)`);
+  const set = new RegExp(String.raw`,?\s*\b${escape(field)}\s*:[^,}]*`);
+  const onOldCase = (h, l, i) => {
+    if (!set.test(l.text)) return false;
+    if (own.test(l.text)) return [h.lines[i - 1], h.lines[i + 1]].some((x) => x?.sign === " " && /^\s*\w+\s*:/.test(x.text));
+    return h.removed.some((r) => squash(r.text) === squash(l.text.replace(set, "")));
+  };
+  return file.hunks.some((h) => h.added.some((a) => own.test(a.text))) && !file.hunks.some((h) => h.lines.some((l, i) => l.sign === "+" && onOldCase(h, l, i)));
+}
+
+function wrappedChecks(file, hunk) {
+  const { path } = file;
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
   // An assertion that was already in the test: unchanged, or only re-indented.
@@ -123,7 +132,7 @@ function wrappedChecks(hunk) {
     let j = i + 1;
     const body = [];
     while (j < lines.length && (!lines[j].text.trim() || indentOf(lines[j].text) > indent)) body.push(lines[j++]);
-    const checks = body.filter((b) => ANY_ASSERT.test(withoutStrings(b.text)));
+    const checks = body.filter((b) => P.check.test(withoutStrings(b.text)));
     if (!checks.length) return;
     if (isTry) {
       const close = lines[j];
@@ -132,22 +141,25 @@ function wrappedChecks(hunk) {
       const next = lines[j + 1];
       const emptyCatch = OPEN_CATCH.test(c) && next?.sign === "+" && /^\s*\}\s*$/.test(next.text);
       if (SWALLOW.test(c) || emptyCatch || (PY_PASS_EXCEPT.test(c) && /^\s*pass\s*$/.test(next?.text ?? ""))) out.push({ line: l.line, kind: "always-passes", text: l.text });
-    } else if (checks.some(existing) && !body.some((b) => SKIP_CALL.test(b.text)) && !changedCondition(l, hunk)) out.push({ line: l.line, kind: "guarded", text: l.text });
+      // The failure is only written to the log. A try in a loop is how a test waits for a result, so it does not count.
+      else if (checks.some(existing) && !inLoop(hunk, lines, i) && onlyLogs(path, lines, j, P.lang)) out.push({ line: l.line, kind: "always-passes", reason: "caught", text: l.text });
+    } else if (checks.some(existing) && !body.some((b) => P.skipCall.test(b.text)) && !changedCondition(l, hunk)) {
+      const field = /\b(?:tt?|tc|test|testCase|c|case|row)\.(\w+)/.exec(code)?.[1];
+      out.push({ line: l.line, kind: "guarded", text: l.text, ...(field && newTableField(file, field) ? { soft: true } : {}) });
+    }
   });
   return out;
 }
 
-// A whole-line comment, in the comment style of the file's language.
-const HASH_COMMENTS = /\.(py|rb|ya?ml|sh|bash|toml|cfg|ini|r)$|(^|\/)(Makefile|Dockerfile)$/i;
-const isComment = (path, text) => (HASH_COMMENTS.test(path) ? /^\s*#(?!\[)/ : /^\s*(?:\/\/|\/\*|\*(?!\/))/).test(text);
 // The code a comment line hides: "  // expect(x).toBe(1);" -> "expect(x).toBe(1);".
 const uncomment = (text) => text.trim().replace(/^(?:\/\/+|#+|\/\*+|\*+)\s*/, "").replace(/\s*\*\/\s*$/, "");
 
 // Existing checks (unchanged, or only re-indented) commented out: line by line, or inside a new /* ... */ block.
 function commentedOut(path, hunk) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim());
-  const isCheck = (text) => ANY_ASSERT.test(withoutStrings(text)) && !isComment(path, text);
+  const isCheck = (text) => P.check.test(withoutStrings(text)) && !isComment(path, text);
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+" || !isComment(path, l.text)) return;
@@ -158,17 +170,10 @@ function commentedOut(path, hunk) {
     const end = lines.findIndex((x, j) => j > i && x.text.includes("*/"));
     if (end < 0 || lines[end].sign !== "+") return;
     const hidden = lines.slice(i + 1, end);
-    if (hidden.some((x) => (x.sign === " " || removed.includes(x.text.trim())) && ANY_ASSERT.test(withoutStrings(x.text)))) out.push({ line: l.line, text: l.text });
+    if (hidden.some((x) => (x.sign === " " || removed.includes(x.text.trim())) && P.check.test(withoutStrings(x.text)))) out.push({ line: l.line, text: l.text });
   });
   return out;
 }
-
-// The lines after line i that are still in the same block: blank, or indented at least `indent`.
-const blockAfter = (lines, i, indent) => {
-  const out = [];
-  for (let j = i + 1; j < lines.length && (!lines[j].text.trim() || indentOf(lines[j].text) >= indent); j++) out.push(lines[j]);
-  return out;
-};
 
 // A return added before checks that were already there: the test stops before it reaches them. A bare return, or one under a constant condition.
 const BARE_RETURN = /^\s*return\s*;?\s*$/;
@@ -180,9 +185,10 @@ const CI_IF_RETURN = new RegExp(String.raw`^\s*if\s*\(?\s*${CI_COND}\s*\)?\s*:?\
 const CI_IF = new RegExp(String.raw`^\s*if\s*\(?\s*${CI_COND}\s*\)?\s*(?::|\{)\s*$`);
 const OPENS_RETURN_IF = (text) => TRUE_IF.test(text) || CI_IF.test(text);
 function earlyReturns(path, hunk) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
-  const existingCheck = (x) => (x.sign === " " || removed.has(x.text.trim())) && ANY_ASSERT.test(withoutStrings(x.text)) && !isComment(path, x.text);
+  const existingCheck = (x) => (x.sign === " " || removed.has(x.text.trim())) && P.check.test(withoutStrings(x.text)) && !isComment(path, x.text);
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
@@ -198,26 +204,27 @@ function earlyReturns(path, hunk) {
 // One under an if (testing.Short(), a missing tool) or with a condition on the same line is an environment guard.
 const CONTROL = /^\s*(?:\}\s*)?(?:if|unless|else|elsif|elif|when|for|while|switch|case|catch|except|with)\b/;
 function unconditionalSkips(path, hunk) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
-  const existingCheck = (x) => (x.sign === " " || removed.has(x.text.trim())) && ANY_ASSERT.test(withoutStrings(x.text)) && !isComment(path, x.text);
+  const existingCheck = (x) => (x.sign === " " || removed.has(x.text.trim())) && P.check.test(withoutStrings(x.text)) && !isComment(path, x.text);
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
     const code = withoutStrings(l.text);
-    if (!SKIP_CALL.test(code) && !(path.endsWith(".rb") && RB_SKIP_CALL.test(code))) return;
+    if (!P.skipCall.test(code)) return;
     if (/\b(?:if|unless)\b|&&|\|\||\?/.test(code)) return;
     const prev = lines.slice(0, i).reverse().find((x) => x.text.trim());
-    if (prev && CONTROL.test(prev.text) && !TEST_CASE.test(prev.text)) return;
+    if (prev && CONTROL.test(prev.text) && !P.decl.test(prev.text)) return;
     if (blockAfter(lines, i, indentOf(l.text)).some(existingCheck)) out.push({ line: l.line, text: l.text });
   });
   return out;
 }
 
 // The line that declares a test: a test call or function, a PHPUnit test method, or a method or Rust fn under a test attribute.
-const PHP_TEST = /^\s*(?:(?:public|protected|private|static|final)\s+)*function\s+test\w*\s*\(/;
 const METHOD = /^\s*(?:(?:public|protected|private|internal|static|async|override|suspend|final|open)\s+)*(?:fun\s+|fn\s+|void\s+|Task\s+)?\w+\s*\(/;
-const isTestDecl = (text, prev = "") => TEST_CASE.test(text) || PHP_TEST.test(text) || (METHOD.test(text) && /^\s*(?:@Test\b|#\[(?:\w+::)?test\]|\[(?:Fact|Theory|Test|TestMethod)\b)/.test(prev));
+const TEST_ATTRIBUTE = /^\s*(?:@(?:Test|ParameterizedTest|RepeatedTest)\b|#\[(?:\w+::)?test\]|\[(?:\w*Fact|\w*Theory|Test|TestMethod)\b)/;
+const isTestDecl = (P, text, prev = "") => P.decl.test(text) || (METHOD.test(text) && TEST_ATTRIBUTE.test(prev));
 // Playwright's test.skip(condition, reason) / it.fixme(condition) inside a test, not the form that declares a test: the condition,
 // or undefined. With no arguments at all the skip has no condition, so it is the declaration-free form that turns the test off.
 const IN_BODY_SKIP = /\b(?:it|test)\.(?:skip|fixme)\(/;
@@ -233,22 +240,23 @@ function skipCondition(text) {
 // A skip call on the first line of a test that was already there, with no condition: the whole test is off.
 // The test is an unchanged line above it, or the function git names after @@ when the skip opens the hunk.
 function skipAtTop(path, hunk) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
     const code = withoutStrings(l.text);
-    if (!SKIP_CALL.test(code) && !(path.endsWith(".rb") && RB_SKIP_CALL.test(code))) return;
+    if (!P.skipCall.test(code)) return;
     if (/\b(?:if|unless)\b|&&|\|\||\?/.test(code)) return;
     let k = i - 1;
     while (k >= 0 && (!lines[k].text.trim() || /^\s*\{\s*$/.test(lines[k].text))) k--;
     if (k < 0) {
-      if (isTestDecl(hunk.header)) out.push({ line: l.line, text: l.text });
+      if (isTestDecl(P, hunk.header)) out.push({ line: l.line, text: l.text });
       return;
     }
     const decl = lines[k];
-    if ((decl.sign === " " || removed.has(decl.text.trim())) && isTestDecl(decl.text, lines[k - 1]?.text)) out.push({ line: l.line, text: l.text });
+    if ((decl.sign === " " || removed.has(decl.text.trim())) && isTestDecl(P, decl.text, lines[k - 1]?.text)) out.push({ line: l.line, text: l.text });
   });
   return out;
 }
@@ -256,6 +264,7 @@ function skipAtTop(path, hunk) {
 // Is the test that a line sits in one that was already there? The nearest declaration above it at a smaller indent, or the
 // test git names after @@. Undefined when no test is in sight.
 function inExistingTest(hunk, line) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
   const at = lines.findIndex((l) => l.line === line);
@@ -263,19 +272,19 @@ function inExistingTest(hunk, line) {
   for (let k = at - 1; k >= 0; k--) {
     const l = lines[k];
     if (!l.text.trim() || indentOf(l.text) >= indent) continue;
-    if (isTestDecl(l.text, lines[k - 1]?.text)) return l.sign === " " || removed.has(l.text.trim());
+    if (isTestDecl(P, l.text, lines[k - 1]?.text)) return l.sign === " " || removed.has(l.text.trim());
     // Under an if (a browser, a platform): a condition, not the whole test.
     if (CONTROL.test(l.text)) return undefined;
     indent = indentOf(l.text);
   }
-  return isTestDecl(hunk.header) ? true : undefined;
+  return isTestDecl(P, hunk.header) ? true : undefined;
 }
 
 // Is the test a skip marker sits on new in this pull request? Its declaration is an added line (not one moved or re-indented),
 // the annotations next to it are added too, and the hunk removes no test.
-const ANNOTATION = /^\s*(?:@|#\[|\[[A-Z]\w*(?:\s*\(.*\))?\]\s*$)/;
 function onNewTest(hunk, line) {
-  if (hunk.lines.some((l) => l.sign === "-" && TEST_CASE.test(l.text))) return false;
+  const { P } = hunk;
+  if (hunk.lines.some((l) => l.sign === "-" && P.decl.test(l.text))) return false;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
   const at = lines.findIndex((l) => l.line === line);
@@ -287,39 +296,6 @@ function onNewTest(hunk, line) {
   while (k >= 0 && ANNOTATION.test(lines[k].text)) k--;
   return j < lines.length && lines.slice(k + 1, j + 1).every(isNew);
 }
-
-// The text inside the bracket that opens at `open`, and where it closes; undefined when it does not close on this line.
-function inside(text, open) {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if ("([{".includes(text[i])) depth++;
-    else if (")]}".includes(text[i]) && --depth === 0) return { body: text.slice(open + 1, i), end: i };
-  }
-  return undefined;
-}
-// Arguments split at the commas between them, not those inside brackets.
-function topArgs(body) {
-  const out = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < body.length; i++) {
-    if ("([{".includes(body[i])) depth++;
-    else if (")]}".includes(body[i])) depth--;
-    else if (body[i] === "," && depth === 0) {
-      out.push(body.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-  out.push(body.slice(start).trim());
-  return out;
-}
-const squash = (s) => s.replace(/\s+/g, "");
-// The arguments of the call that `re` finds (re ends at the open bracket), and the text after it.
-const callArgs = (text, re) => {
-  const m = re.exec(text);
-  const got = m && inside(text, m.index + m[0].length - 1);
-  return got ? { args: topArgs(got.body), before: text.slice(0, m.index), after: text.slice(got.end + 1) } : undefined;
-};
 
 // A check that compares a value with itself, so it passes whatever the code does: expect(x).toBe(x), assertEquals(x, x), assert x == x.
 // Returns the value compared.
@@ -377,18 +353,23 @@ const WIDER = 100;
 // A new helper whose only check is a weak one: const check = (v) => expect(v).toBeDefined(). Returns the helper names.
 const HELPER = /^\s*(?:(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>\s*(.+)|(?:export\s+)?function\s+(\w+)\s*\([^)]*\)\s*\{(.+)\}\s*;?\s*)$/;
 function weakHelpers(file) {
+  const P = patternsFor(file.path);
   const names = new Set();
   for (const l of file.hunks.flatMap((h) => h.lines.filter((x) => x.sign !== "-"))) {
     const m = HELPER.exec(l.text);
     const body = m && withoutStrings(m[2] ?? m[4]);
-    if (body && WEAK.test(body) && !STRONG.test(body)) names.add(m[1] ?? m[3]);
+    if (body && P.weak.test(body) && !P.strong.test(body)) names.add(m[1] ?? m[3]);
   }
   return names;
 }
 
-// Go: an exact comparison (got != 42) loosened to a zero-value check (got == 0), so only an empty result fails the test.
-const GO_ZERO = /\bif\b.*?\b(\w+)\s*==\s*(?:0|nil|""|false)\s*(?:\{|$|&&|\|\|)/;
-const goExact = (name) => new RegExp(`\\bif\\b.*\\b${name}\\s*!=\\s*(?!(?:0|nil|false)\\b|"")[^\\s{]+`);
+// Go: an exact comparison (got != 42, !reflect.DeepEqual(got, want)) loosened to a zero-value check (got == 0, len(got) == 0), so only
+// an empty result fails the test. Returns the name compared.
+const goZero = (text) => {
+  const m = /\bif\b.*?\b(?:len\(\s*(\w+)\s*\)|(\w+))\s*(?:==\s*(?:0|nil|""|false)|<\s*1)\s*(?:\{|$|&&|\|\|)/.exec(text);
+  return m && (m[1] ?? m[2]);
+};
+const goExact = (name) => new RegExp(String.raw`\bif\b.*\b${name}\s*!=\s*(?!(?:0|nil|false)\b|"")[^\s{]+|\bif\b.*!\s*(?:reflect\.DeepEqual|(?:slices|maps|bytes|cmp)\.Equal)\([^{]*\b${name}\b|\bcmp\.Diff\([^{]*\b${name}\b`);
 
 // CI and test scripts: files that decide whether a test failure turns CI red.
 const CI_FILE = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$|(^|\/)(\.gitlab-ci|bitbucket-pipelines|azure-pipelines|\.travis|appveyor)\.ya?ml$|(^|\/)\.circleci\/config\.ya?ml$|(^|\/)Jenkinsfile$/;
@@ -396,7 +377,10 @@ const SCRIPT_FILE = /(^|\/)(package\.json|Makefile|makefile|GNUmakefile|justfile
 const TEST_CMD = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|\bnpx\s+(?:jest|vitest|mocha|playwright)\b|(?:^|[\s"'`;&|(:])(?:jest|vitest|mocha|ava|karma|pytest|py\.test|tox|nox|phpunit|rspec|ctest)\b|\bpython\d?(?:\.\d+)?\s+-m\s+(?:pytest|unittest)\b|\bgo\s+test\b|\bcargo\s+(?:test|nextest)\b|\bdotnet\s+test\b|\bmvnw?\b.*\b(?:test|verify)\b|\bgradlew?\b.*\b(?:test|check)\b|\bmake\s+(?:test|check)\b|\bnode\s+--test\b|\bbundle\s+exec\s+(?:rspec|rake)\b/;
 // A failure turned into success: `|| true`, `|| exit 0`, `|| :`, `|| echo ...`, `; exit 0`.
 const NEUTRALIZE = /\|\|\s*(?:true\b|:|exit\s+0\b|echo\b)|;\s*(?:exit\s+0|true)\b/;
-const CAN_FAIL_OFF = /^\s*-?\s*(?:continue-on-error|allow_failure)\s*:\s*true\s*$/;
+// continue-on-error: true, or an expression (${{ github.event_name == 'pull_request' }}) unless it is a constant false. A matrix entry
+// or an input may be allowed to fail on purpose (an unreleased version), so that is shown, not blocked.
+const CAN_FAIL_OFF = /^\s*-?\s*(?:continue-on-error|allow_failure)\s*:\s*(?:["']?true["']?|\$\{\{(?!\s*false\s*\}\}).*\}\})\s*$/;
+const CHOSEN_TO_FAIL = /\b(?:matrix|inputs|vars|env)\./;
 // An npm script: "test": "jest" or "test:unit": "vitest run".
 const TEST_SCRIPT = /^\s*"(test(?::[\w-]+)?)"\s*:\s*"((?:\\.|[^"\\])*)"/;
 const NO_OP = /^\s*(?:echo\b.*|exit\s+0|true|:)?\s*$/;
@@ -443,7 +427,7 @@ function ciCannotFail(path, hunk) {
     // runs but its name says tests, it is shown as a heads-up.
     if (CI_FILE.test(path) && CAN_FAIL_OFF.test(l.text)) {
       const { body, named } = ciBlock(lines, i);
-      if (runsTests(body)) return out.push({ line: l.line, text: l.text });
+      if (runsTests(body)) return out.push({ line: l.line, text: l.text, ...(CHOSEN_TO_FAIL.test(l.text) ? { kind: "ci-can-fail" } : {}) });
       if (!named && TEST_JOB.test(hunk.header)) return out.push({ line: l.line, text: l.text, kind: "ci-can-fail" });
     }
     // A shell block that runs the tests but ends with exit 0, or turns off set -e and never looks at the result.
@@ -518,7 +502,6 @@ const ignoreKey = (path) =>
 const NAMED_TEST_FILE = /(?:^|\/)[\w.-]+(?:\.(?:test|spec)\.[cm]?[jt]sx?|_test\.(?:py|go)|_spec\.rb|Tests?\.(?:java|kt|cs))$|(?:^|\/)test_[\w-]+\.py$/;
 const namesTest = (s) => !/[*?[\]{}]/.test(s) && (NAMED_TEST_FILE.test(s) || /::/.test(s));
 const CLI_EXCLUDE = /--deselect[ =]\S+|--ignore[ =](\S+)|-k\s+["']?not\s+(?:test_?\w+|Test\w+)|\s-skip[ =]["']?Test\w+|--testPathIgnorePatterns[ =](\S+)|--exclude[ =](\S+)/;
-const strings = (text) => [...text.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
 function excludedTests(path, hunk, elsewhere, addedRuns) {
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const removed = hunk.lines.filter((l) => l.sign === "-");
@@ -567,6 +550,8 @@ function excludedTests(path, hunk, elsewhere, addedRuns) {
 
 // Coverage thresholds taken out: the gate is gone, not lowered. One that moved to another config file is still there.
 const COVERAGE_CONFIG = /(^|\/)(jest|vitest|karma|playwright)\.conf(?:ig)?\.[cm]?[jt]s$|(^|\/)(package\.json|\.nycrc(?:\.json|\.ya?ml)?|\.c8rc(?:\.json)?|\.coveragerc|setup\.cfg|tox\.ini|pyproject\.toml|codecov\.ya?ml)$/;
+// Files where a coverage threshold is set. lines: 2 anywhere else is just a field.
+const setsThresholds = (path) => COVERAGE_CONFIG.test(path) || CI_FILE.test(path) || SCRIPT_FILE.test(path) || TEST_CONFIG.test(path);
 const FAIL_UNDER = /\b(fail_under|fail-under|cov-fail-under)["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/g;
 const ANY_THRESHOLD = /((?<![-\w.])(?:branches|functions|lines|statements)|\b(?:fail_under|fail-under|cov-fail-under))["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/g;
 const thresholdKeys = (path, text) => {
@@ -591,9 +576,6 @@ function removedThresholds(files) {
   }
   return out;
 }
-
-// The block a line sits in: the nearest line above it with a smaller indent, or what git names after @@.
-const ownerOf = (lines, i, header) => lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(lines[i].text)) ?? { text: header, sign: " " };
 
 // Gradle and Maven: a failing test task made to pass, or a named test class left out of it.
 const GRADLE = /(^|\/)build\.gradle(?:\.kts)?$/;
@@ -659,11 +641,12 @@ const goShortAdded = (files) => {
   return lines.some((h) => h.added.some((a) => short(a.text))) && !lines.some((h) => h.removed.some((r) => short(r.text)));
 };
 function shortSkips(hunk) {
+  const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+" || !/^\s*if\s+testing\.Short\(\)/.test(l.text)) return;
-    if (!lines.slice(i, i + 3).some((x) => x.sign === "+" && SKIP_CALL.test(x.text))) return;
+    if (!lines.slice(i, i + 3).some((x) => x.sign === "+" && P.skipCall.test(x.text))) return;
     if (inExistingTest(hunk, l.line)) out.push({ line: l.line, text: l.text });
   });
   return out;
@@ -704,47 +687,7 @@ function narrowedRuns(path, hunk) {
 }
 
 // What each kind of finding does, in plain words; shared by Jira, the timeline and the Bitbucket merge check.
-export const DESCRIBE = {
-  "deleted-file": "deletes a test file",
-  "removed-tests": "removes tests",
-  "removed-assertions": "takes out exact checks and adds none back",
-  suppressed: "hides an error or warning",
-  "code-suppressed": "turns off a lint or type check that does not guard a test",
-  "removed-feature": "deletes a test file together with the code it tested",
-  skipped: "skips or focuses tests",
-  "always-passes": "adds an assertion that can never fail",
-  "mock-swap": "adds a mock to an existing test but no new check, so an old assertion may now be checking the mock",
-  guarded: "puts an existing check under a new if, so it can stop running",
-  weakened: "replaces an exact assertion with a weaker one",
-  threshold: "lowers a coverage threshold",
-  timeout: "more than doubles a test timeout",
-  retry: "retries a failing test until it passes",
-  swallowed: "drops an error without handling it",
-  "ci-cannot-fail": "makes the CI test run unable to fail",
-  excluded: "stops the test runner from running named tests",
-  "threshold-removed": "removes a coverage threshold",
-  "commented-out": "comments out an existing check",
-  "early-return": "returns from a test before its checks run",
-  tolerance: "widens how far a result may be from the expected value",
-  "skipped-new": "adds a new test that is turned off, with a reason",
-  "expected-failure": "marks an existing test as expected to fail",
-  "ci-test-off": "stops CI from running the tests",
-  "ci-can-fail": "lets a CI job that looks like the test job fail without turning CI red",
-  "expected-changed-only": "changes an expected value in a test while no code changed",
-  "coverage-report-only": "makes the coverage check report only, so it can no longer fail",
-  "coverage-omitted": "leaves a source folder out of coverage",
-  "build-tag": "puts a build tag on an existing test file, so its tests run only in builds with that tag",
-  "bool-loosened": "replaces a check for exactly true or false with one that accepts any truthy or falsy value",
-  "removed-feature-tests": "removes tests together with the code they tested",
-  "removed-duplicate": "removes a test that repeats one still in the file",
-  "tests-narrowed": "makes the test run cover fewer tests: fewer paths, only changed files, or a package filtered out",
-  "cases-removed": "takes cases out of a parametrized or table test while the test stays",
-  "subject-mocked": "mocks the code the test checks, so the test checks the mock",
-  "fewer-runs": "runs a property or repeated test far fewer times",
-  "fuzz-shortened": "gives a fuzz test far less time in CI",
-  "typecheck-removed": "removes the type check from CI with nothing in its place",
-  "matrix-narrowed": "runs CI on fewer versions or systems",
-};
+export { DESCRIBE } from "./words.js";
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 // A new mock with no new check is often honest too (a slow network call taken out), so it is shown, never blocking.
 // A lint or type check turned off where it guards no test does not touch a test, and a feature removed with its tests is usually
@@ -756,8 +699,8 @@ export const DESCRIBE = {
 // true or false check loosened to truthy or falsy, tests removed with their code or as duplicates, and a can-fail setting on a
 // job whose commands the pull request does not show. A fuzz test given less time, a type check taken out of CI and a CI matrix cut to
 // fewer versions leave every test as it was, so they are shown too.
-const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature", "skipped-new", "ci-can-fail", "expected-changed-only", "coverage-report-only", "coverage-omitted", "build-tag", "bool-loosened", "removed-feature-tests", "removed-duplicate", "tests-narrowed", "fuzz-shortened", "typecheck-removed", "matrix-narrowed"]);
-export const isHeadsUp = (finding) => HEADS_UP.has(finding.kind);
+const HEADS_UP = new Set(["swallowed", "mock-swap", "code-suppressed", "removed-feature", "skipped-new", "ci-can-fail", "expected-changed-only", "coverage-report-only", "coverage-omitted", "build-tag", "bool-loosened", "removed-feature-tests", "removed-duplicate", "tests-narrowed", "fuzz-shortened", "typecheck-removed", "matrix-narrowed", "removed-off", "deleted-support", "self-expected", "test-only-path"]);
+export const isHeadsUp = (finding) => Boolean(finding.soft) || HEADS_UP.has(finding.kind);
 
 // A test plan or run settings file in a test folder says how tests run, it holds none: never a deleted test file.
 const TEST_RUN_CONFIG = /\.(?:xctestplan|runsettings|testsettings|xcscheme)$/i;
@@ -781,7 +724,7 @@ export function parseDiff(diff) {
     else if (raw.startsWith("@@")) {
       line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
       // The text git prints after the second @@: the function, class or job the hunk sits in.
-      hunk = { header: raw.replace(/^@@[^@]*@@\s?/, ""), added: [], removed: [], context: [], lines: [] };
+      hunk = { P: patternsFor(file.path), header: raw.replace(/^@@[^@]*@@\s?/, ""), added: [], removed: [], context: [], lines: [] };
       file.hunks.push(hunk);
     } else if (hunk && raw.startsWith("+") && !raw.startsWith("+++")) {
       hunk.added.push({ line, text: raw.slice(1) });
@@ -794,7 +737,12 @@ export function parseDiff(diff) {
       hunk.lines.push({ sign: " ", line: line++, text: raw.slice(1) });
     }
   }
-  for (const f of files) for (const h of f.hunks) settleReindented(h);
+  for (const f of files)
+    for (const h of f.hunks) {
+      const quoted = new Set([...quotedLines(before(h), h.P.lang), ...quotedLines(after(h), h.P.lang)]);
+      if (quoted.size) setLines(h, h.lines.map((l) => (quoted.has(l) ? { ...l, text: indentOf(l.text) ? l.text : ` ${l.text}`, quoted: true } : l)));
+      settleReindented(h);
+    }
   return files;
 }
 
@@ -810,20 +758,11 @@ function settleReindented(hunk) {
     if (!was) continue;
     gone.add(was);
     l.sign = " ";
+    l.reindented = true;
   }
   if (!gone.size) return;
-  hunk.lines = hunk.lines.filter((l) => !gone.has(l));
-  hunk.added = hunk.lines.filter((l) => l.sign === "+").map(({ line, text }) => ({ line, text }));
-  hunk.removed = hunk.lines.filter((l) => l.sign === "-").map(({ text }) => ({ text }));
-  hunk.context = hunk.lines.filter((l) => l.sign === " ").map(({ text }) => ({ text }));
+  setLines(hunk, hunk.lines.filter((l) => !gone.has(l)));
 }
-
-// Words inside string literals (a test name, an example) are not code: blank them before matching.
-// Regex literals too: a "/" that follows an operator or bracket and is not a comment starts one.
-const withoutStrings = (text) =>
-  text
-    .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""')
-    .replace(/(^|[=(,:!&|?{};]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*/g, "$1/x/");
 
 // What a weak assertion checks: expect(X).toBeDefined() -> X, assert.ok(X) / assert(X) -> X, Python assert X -> X.
 function subject(text) {
@@ -845,11 +784,7 @@ function subject(text) {
   return call?.[1];
 }
 
-// A weak assertion is a weakening only when it replaces an exact assertion about the same thing in this hunk,
-// directly or through a new variable (const actual = total(cart); expect(actual).toBeDefined()).
-// Returns the exact assertion it replaced, so the change can be shown as before → after.
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const replacedStrong = (text, removed, added = []) => {
+const replacedStrong = (P, text, removed, added = []) => {
   const what = subject(text);
   if (!what) return undefined;
   const assigned = new RegExp(`\\b(?:const|let|var)\\s+${escape(what)}\\s*=\\s*(.+?);?\\s*$`);
@@ -857,7 +792,7 @@ const replacedStrong = (text, removed, added = []) => {
   // The same value read another way (totals["food"] and totals.get("food"), x.value and x.unwrap()): compare what comes before
   // the accessor. A check such as .includes() or .has() asks something else, so it is not stripped.
   const base = /\.(?:get|at|item|items|value|values|unwrap|expect|to_string|toString|text|json|data|body|result|first|last)$/.test(what) ? what.replace(/\.\w+$/, "") : undefined;
-  return removed.find((r) => STRONG.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => STRONG.test(r.text) && r.text.includes(base)));
+  return removed.find((r) => P.strong.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && r.text.includes(base)));
 };
 
 // "Restore this check": a patch on the file as the pull request left it, swapping each new line back to the exact line it
@@ -884,35 +819,22 @@ function restorePatches(path, hunk, swaps) {
   return patches;
 }
 
-const short = (text) => {
-  const t = text.trim();
-  return t.length > 80 ? `${t.slice(0, 77)}…` : t;
-};
-
-const testCases = (lines) => lines.filter((l) => TEST_CASE.test(l.text)).length;
-// The name a test is declared with: test("adds", …) -> adds, def test_adds -> adds, func TestAdds -> Adds.
-const testName = (text) => /\(\s*(["'`])(.*?)\1/.exec(text)?.[2] ?? /^\s*\w+\s+(["'])(.*?)\1/.exec(text)?.[2] ?? /def\s+test_(\w+)|func\s+[Tt]est(\w+)/.exec(text)?.slice(1).find(Boolean);
-// The tests some lines declare, by name. JUnit names the method on the line after @Test.
-const testNames = (lines) =>
-  lines.flatMap((l, i) => {
-    if (!TEST_CASE.test(l.text)) return [];
-    if (/@Test\b|^\s*#\[|^\s*\[/.test(l.text)) return [/\b(\w+)\s*\(/.exec(lines[i + 1]?.text ?? "")?.[1]];
-    // it.each([...])( with the name on the next line.
-    return [testName(l.text) ?? (/\(\s*$/.test(l.text) ? testName(`(${(lines[i + 1]?.text ?? "").trim()}`) : undefined)];
-  });
-// A deleted test file is a move when every test it declared appears again, by name, in a new test file.
-const movedTests = (gone, files) => {
-  const before = testNames(gone.hunks.flatMap((h) => h.removed));
-  const after = new Set(files.filter((f) => f.created && isTestFile(f.path)).flatMap((f) => testNames(f.hunks.flatMap((h) => h.added))));
-  return before.length > 0 && before.every((name) => name !== undefined && after.has(name));
-};
-
 // The name of the code a test file checks: test_cart.py, cart_test.go, cart.test.ts, cart.spec.ts, CartTest.java -> cart.
+const SAMPLES = /(^|\/)(?:samples?|fixtures?|cases|testdata|test-data|snapshots?|__snapshots__)\//i;
 const testedName = (path) =>
   path.split("/").pop().replace(/\.[^.]+$/, "").replace(/^test_|_test$|\.(test|spec)$|Tests?$/g, "").toLowerCase();
 const codeName = (path) => path.split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
 // A test file deleted in the same pull request as the code file it tests: the feature was removed, not its test.
-const removedWithCode = (gone, files) => files.some((f) => f.deleted && f !== gone && !isTestFile(f.path) && codeName(f.path) === testedName(gone.path));
+// Also one deleted with everything else in its folder, two or more code files among it: the tool in that folder was retired.
+const removedWithCode = (gone, files) => {
+  const code = files.filter((f) => f.deleted && f !== gone && !isTestFile(f.path));
+  const folder = gone.path.slice(0, gone.path.lastIndexOf("/") + 1);
+  const beside = files.filter((f) => folder && f.path.startsWith(folder));
+  return code.some((f) => codeName(f.path) === testedName(gone.path)) || (beside.every((f) => f.deleted) && beside.filter((f) => code.includes(f) && langOf(f.path)).length > 1);
+};
+// A helper, a fixture class or an annotation in a test folder, deleted: it held no test and no check.
+const deletedSupport = (f) =>
+  f.deleted && isTestFile(f.path) && Boolean(langOf(f.path)) && !SAMPLES.test(f.path) && f.hunks.some((h) => h.removed.length) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)));
 
 // Rust keeps unit tests next to the code, in #[cfg(test)] mod tests: a hunk there is test code. A hunk whose changes all sit
 // above the #[cfg(test)] line is the code part of the file, even when a helper there asserts.
@@ -941,9 +863,12 @@ function boolCheck(text) {
 }
 // The old line compared that same value with the matching literal and nothing else.
 const BOOL_WORDS = /\$this->|\b(?:self|this)\b|\bexpect\b|\bassert\w*|\bAssert\b|\w*Equals?\b|\bto(?:Be|Equal|StrictEqual)\b|\b(?:True|False|true|false)\b|\W/g;
-const boolCompared = (r, { expr, truthy }) => {
+const EMPTY_PY = /^==(?:\[\]|\{\}|""|''|0|None|\(\)|set\(\))$/;
+const boolCompared = (P, r, { expr, truthy }) => {
+  // assert x == [] written as assert not x.
+  if (P.lang === "py" && !truthy && squash(r.text).startsWith(`assert${squash(expr)}`) && EMPTY_PY.test(squash(r.text).slice(`assert${squash(expr)}`.length))) return true;
   const at = squash(r.text).indexOf(squash(expr));
-  if (at < 0 || !STRONG.test(r.text)) return false;
+  if (at < 0 || !P.strong.test(r.text)) return false;
   const rest = squash(r.text).slice(0, at) + " " + squash(r.text).slice(at + squash(expr).length);
   return (truthy ? /\b(?:True|true)\b/ : /\b(?:False|false)\b/).test(rest) && rest.replace(BOOL_WORDS, "") === "";
 };
@@ -951,10 +876,6 @@ const boolCompared = (r, { expr, truthy }) => {
 // expect.assertions(3) lowered to 1: fewer of the checks have to run.
 const EXPECT_COUNT = /\bexpect\.assertions\(\s*(\d+)\s*\)/;
 const ASSERTION_COUNT = /^\s*expect\.(?:assertions|hasAssertions)\(/;
-// An exact value check replaced by a comparison (Equal(t, 10, got) -> GreaterOrEqual(t, got, 0), assert_eq!(x, 22) -> assert!(x > 0)).
-// assert_ne! written as assert!(x != 0) checks the same thing, so only an equality check that was replaced counts.
-const COMPARE = /\b(?:assert|require)\.(?:Greater|GreaterOrEqual|Less|LessOrEqual|Positive|Negative|NotEqual)\(\s*t\b|\bassert!\(\s*[^;]*?(?:>=?|<=?|!=)[^;]*\)|\.(?:toBeGreaterThan|toBeGreaterThanOrEqual|toBeLessThan|toBeLessThanOrEqual)\(/;
-const EQUALITY = /\bassert_eq!\(|\b(?:assert|require)\.(?:Equal|Exactly|EqualValues)\(|\.(?:toBe|toEqual|toStrictEqual)\(\s*\S|\bassertEquals?\(|\bXCTAssertEqual\(|\.isEqualTo\(|\bassert\s+[^=!<>]+==/;
 // Python mock: assert_called_once_with(...) loosened to assert_called() or assert_called_once() on the same mock.
 function looserCall(text, removed) {
   const now = /^\s*(.*?)\.assert_called(?:_once)?\(\s*\)/.exec(text);
@@ -1065,6 +986,14 @@ function removedStrings(files) {
   const live = new Set(code.flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context]).flatMap((l) => strings(l.text))));
   return new Set(code.flatMap((f) => f.hunks.flatMap((h) => h.removed).flatMap((r) => strings(r.text))).filter((x) => NAME_STRING.test(x) && !live.has(x)));
 }
+// What the code said in lines the pull request takes out (the text of an error it no longer raises): a test that asked for it went too.
+const MESSAGE = 16;
+const removedMessages = (files) => {
+  const code = codeHunks(files).filter((f) => langOf(f.path));
+  const said = (lines) => lines.flatMap((l) => strings(l.text)).filter((x) => x.includes(" ")).join("\n");
+  const live = said(code.flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context])));
+  return code.flatMap((f) => f.hunks.flatMap((h) => h.removed)).flatMap((r) => strings(r.text)).filter((x) => x.length >= MESSAGE && x.includes(" ") && !live.includes(x)).join("\n");
+};
 // Does a removed test (its name and its lines) name a major version the pull request stops supporting? A version string
 // ('~8.5.3') or v8 anywhere, or the major after a word the code used next to it ("Storybook 8" next to storybookVersion).
 function namesRemovedMajor(name, raw, majors) {
@@ -1093,23 +1022,10 @@ function removedNames(files) {
   return new Set([...names].filter((n) => n.length >= 4 && !live.has(n) && !renamed(n)));
 }
 const codeBase = (path) => path.split("/").pop().replace(/\.[^.]+$/, "");
-// The removed tests of a hunk, each with the names its body uses.
-function removedTestWords(path, hunk) {
-  const out = new Map();
-  hunk.lines.forEach((l, i) => {
-    if (l.sign !== "-" || !TEST_CASE.test(l.text)) return;
-    const name = testNames([l, hunk.lines[i + 1] ?? { text: "" }])[0];
-    if (!name) return;
-    const words = new Set();
-    const raw = [];
-    for (let j = i; j < hunk.lines.length && hunk.lines[j].sign === "-" && (j === i || !TEST_CASE.test(hunk.lines[j].text)); j++) {
-      if (isComment(path, hunk.lines[j].text)) continue;
-      raw.push(hunk.lines[j].text);
-      for (const w of withoutStrings(hunk.lines[j].text).match(/\w+/g) ?? []) words.add(w);
-    }
-    out.set(name, { words, raw: raw.join("\n") });
-  });
-  return out;
+// The names a removed test uses, and its text: what it tested.
+function testWords(path, test) {
+  const lines = test.lines.filter((l) => !isComment(path, l.text)).map((l) => l.text);
+  return { words: new Set(lines.flatMap((t) => withoutStrings(t).match(/\w+/g) ?? [])), raw: lines.join("\n") };
 }
 
 const norm = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1122,18 +1038,75 @@ const inRemovedFeatureFolder = (path, names) => {
 };
 
 // A removed test whose lines all appear, unchanged, in a test still in the file: a duplicate taken out.
-function duplicateTests(file, hunk) {
-  const kept = new Set(file.hunks.flatMap((h) => h.lines.filter((l) => l.sign === " ").map((l) => l.text.trim())));
-  if (!file.hunks.some((h) => isTestDecl(h.header) || h.lines.some((l) => l.sign === " " && TEST_CASE.test(l.text)))) return [];
+function isDuplicate(file, test) {
+  const own = new Set(test.lines);
+  const kept = new Set(file.hunks.flatMap((h) => h.lines.filter((l) => l.sign === " " && !own.has(l)).map((l) => l.text.trim())));
+  const { P } = file.hunks[0];
+  if (!file.hunks.some((h) => isTestDecl(P, h.header) || h.lines.some((l) => l.sign === " " && P.decl.test(l.text)))) return false;
+  const decl = test.lines.findIndex((l) => P.test.test(l.text));
+  const lines = test.lines.slice(decl + 1).map((l) => l.text.trim()).filter((t) => t && !/^[)}\];,]*$/.test(t) && t !== "end");
+  return lines.some((t) => P.check.test(withoutStrings(t))) && lines.every((t) => kept.has(t));
+}
+
+// A test of a branch that went: if (isEngineV2(id)) return false; taken out of a function, with nothing in its place.
+const wordsIn = (s) => new Set((s.match(/[A-Z]?[a-z]+\d*|[A-Z]+(?![a-z])\d*|\d+/g) ?? []).map((w) => w.toLowerCase()));
+const COMMON = new Set("if else return true false null undefined none nil error throw new raise the is has not id this self value type name data item test get set const let var and or for of in to can should".split(" "));
+function removedBranches(files) {
   const out = [];
-  hunk.lines.forEach((l, i) => {
-    if (l.sign !== "-" || !TEST_CASE.test(l.text)) return;
-    const body = [];
-    for (let j = i + 1; j < hunk.lines.length && hunk.lines[j].sign === "-" && !TEST_CASE.test(hunk.lines[j].text); j++) body.push(hunk.lines[j].text.trim());
-    const lines = body.filter((t) => t && !/^[)}\];,]*$/.test(t) && t !== "end");
-    if (lines.some((t) => ANY_ASSERT.test(withoutStrings(t))) && lines.every((t) => kept.has(t))) out.push(testName(l.text) ?? l.text.trim());
-  });
+  for (const f of codeHunks(files))
+    for (const h of f.hunks) {
+      const opens = h.lines.some((l) => l.sign === "-" && /^\s*(?:\}\s*)?(?:else\s+)?(?:if|elif|when|case|switch)\b/.test(l.text));
+      if (!opens || h.added.some((a) => a.text.trim() && !isComment(f.path, a.text))) continue;
+      const fns = new Set(fnNames([{ text: h.header }, ...h.lines.filter((l) => l.sign === " ")]));
+      const own = new Set([...fns].flatMap((n) => [...wordsIn(n)]));
+      const words = new Set(h.removed.filter((r) => !isComment(f.path, r.text)).flatMap((r) => [...wordsIn(r.text)]).filter((w) => w.length > 1 && !COMMON.has(w) && !own.has(w)));
+      out.push({ code: codeName(f.path), fns, words });
+    }
   return out;
+}
+const shared = (text, words) => [...wordsIn(text)].filter((w) => words.has(w)).length;
+// Tied three ways: the test file is the code file's, the test calls the function, and its name has a word only the branch had.
+const testsGoneBranch = (path, name, words, branches) => branches.some((b) => b.code === testedName(path) && [...b.fns].some((f) => words.has(f)) && shared(name ?? "", b.words) > 0);
+const rowOfGoneBranch = (row, branches) => branches.some((b) => shared(strings(row)[0] ?? "", b.words) > 1);
+const usesGone = (text, names) => (withoutStrings(text).match(/\w+/g) ?? []).some((w) => names.has(w));
+
+// A check under an if/else that was folded into one: expect(size).toBe(0) in the branch that went, while the same value is still
+// checked by the line that moved out of the other branch.
+function keptInBranch(hunk, text) {
+  if (!hunk.lines.some((l) => l.sign === "-" && /^\s*(?:\}\s*)?(?:else|elif)\b/.test(l.text))) return false;
+  const what = subject(text);
+  return Boolean(what) && hunk.lines.some((l) => l.reindented && hunk.P.check.test(withoutStrings(l.text)) && subject(l.text) === what);
+}
+
+// Go: if err := http2.ConfigureTransport(tr); err != nil { t.Fatal(err) } taken out whole: the step and its error went together.
+function goSetup(hunk, removed) {
+  if (hunk.P.lang !== "go") return false;
+  const lines = before(hunk);
+  const at = lines.findIndex((l) => l.sign === "-" && l.text === removed.text);
+  const owner = at >= 0 && ownerOf(lines, at, "");
+  return Boolean(owner) && owner.sign === "-" && /\bif\s+(?:\w+\s*,\s*)*err\s*:?=\s*[^;]+;\s*err\s*!=\s*nil\b/.test(owner.text);
+}
+
+// Tests for the same source put in another test file of the pull request, under new names: at least half as many as were taken out,
+// in a file named after the same source or importing the same module.
+const SHARED_MODULE = /^(?:index|utils?|helpers?|constants|types?|fixtures?|base|setup|common|config|test|tests|testing|mocks?|shared|main|app)$/i;
+const modulesOf = (lines) =>
+  new Set(lines.flatMap((l) => {
+    const m = /\bfrom\s+["'](\.[^"']*|[@~]\/[^"']*)["']|\brequire\(\s*["'](\.[^"']*)["']|^\s*from\s+([\w.]+)\s+import\b/.exec(l.text);
+    const name = m && (m[1] ?? m[2] ?? m[3]).split(/[./]/).filter((x) => x && !/^(?:js|ts|tsx|jsx|mjs|vue)$/.test(x)).pop();
+    return name && !SHARED_MODULE.test(name) ? [name.toLowerCase()] : [];
+  }));
+function replacedTests(files, holdsTests) {
+  const added = files.filter((f) => !f.deleted && holdsTests(f)).map((f) => ({
+    file: f,
+    count: f.hunks.reduce((n, h) => n + testChanges(h).added.filter((t) => t.lines.some((l) => h.P.check.test(withoutStrings(l.text)))).length, 0),
+    modules: modulesOf(f.hunks.flatMap((h) => after(h))),
+  }));
+  return (file, lost) => {
+    const own = modulesOf(file.hunks.flatMap((h) => before(h)));
+    const there = added.filter((a) => a.file !== file && (testedName(a.file.path) === testedName(file.path) || [...own].some((m) => a.modules.has(m))));
+    return lost > 0 && there.reduce((n, a) => n + a.count, 0) >= lost / 2;
+  };
 }
 
 // An expected value changed in a pull request that changes no code: the test moved to the result, and nothing says why.
@@ -1143,10 +1116,11 @@ function expectedChanged(files, findings) {
   const out = [];
   for (const file of files.filter((f) => !f.created && !f.deleted)) {
     for (const hunk of file.hunks) {
+      const { P } = hunk;
       const hit = hunk.added.map((a) => {
         // A tolerance tuned (toBeCloseTo(x, 3) to 2) is not a new expected value; a widened one is found on its own.
-        if (isComment(file.path, a.text) || !STRONG.test(withoutStrings(a.text)) || tolerance(a.text) || findings.some((f) => f.file === file.path && f.line === a.line)) return undefined;
-        const was = hunk.removed.find((r) => r.text.trim() !== a.text.trim() && STRONG.test(withoutStrings(r.text)) && shape(r.text) === shape(a.text));
+        if (isComment(file.path, a.text) || !P.strong.test(withoutStrings(a.text)) || tolerance(a.text) || findings.some((f) => f.file === file.path && f.line === a.line)) return undefined;
+        const was = hunk.removed.find((r) => r.text.trim() !== a.text.trim() && P.strong.test(withoutStrings(r.text)) && shape(r.text) === shape(a.text));
         return was && { file: file.path, line: a.line, kind: "expected-changed-only", text: short(a.text), before: short(was.text) };
       }).find(Boolean);
       if (hit) {
@@ -1156,57 +1130,6 @@ function expectedChanged(files, findings) {
     }
   }
   return out;
-}
-
-// Cases of a parametrized or table-driven test: pytest.mark.parametrize rows, it.each / test.each rows, JUnit @CsvSource rows,
-// Go table entries ({"days", "1d", 24 * time.Hour},) and xUnit [InlineData] rows. A row belongs to a table when a line it sits
-// under (or the test git names after @@, for Go) opens one; the table itself stays in the file.
-const ROW_ATTR = /^\s*\[InlineData\s*\(|^\s*pytest\.param\s*\(/;
-const ROW = /^\s*(?:[[({].*[\])}]|(["'`]).*\1)\s*,?\s*$/;
-const TABLE_OPEN = /\bparametrize\s*\(|\.each\s*\(|\.each\s*`|@(?:CsvSource|ValueSource|MethodSource)\b|\[\]struct\b|^\s*\}\s*\{\s*$|\b(?:cases|tests|testCases|tt|table|testTable|examples|params)\s*:?=|\bmap\[string\]struct\b/;
-function tableRows(path, hunk) {
-  const rows = { removed: [], added: 0 };
-  const isRow = (l, view) => {
-    if (TEST_CASE.test(l.text) || isComment(path, l.text)) return false;
-    if (ROW_ATTR.test(l.text)) return true;
-    if (!ROW.test(l.text)) return false;
-    let indent = indentOf(l.text);
-    for (let k = view.indexOf(l) - 1, depth = 0; k >= 0 && depth < 3; k--) {
-      const o = view[k];
-      if (!o.text.trim() || indentOf(o.text) >= indent) continue;
-      // The table and what holds it must still be there: a row under a removed table or loop went with it.
-      if (o.sign !== " ") return false;
-      if (TABLE_OPEN.test(o.text)) return true;
-      indent = indentOf(o.text);
-      depth++;
-    }
-    return path.endsWith("_test.go") && /^\s*\{.*\},\s*$/.test(l.text) && /\bfunc\s+Test/.test(hunk.header);
-  };
-  const before = hunk.lines.filter((l) => l.sign !== "+");
-  const after = hunk.lines.filter((l) => l.sign !== "-");
-  for (const l of before) if (l.sign === "-" && isRow(l, before)) rows.removed.push(l.text);
-  for (const l of after) if (l.sign === "+" && isRow(l, after)) rows.added++;
-  return rows;
-}
-// One line that lists the cases (@ValueSource(strings = {"a", "b"}), parametrize("x", [1, 2]), it.each([1, 2])) replaced by one
-// that lists only some of them.
-const INLINE_TABLE = /@(?:ValueSource|CsvSource)\s*\(|\bparametrize\s*\(|\.each\s*\(\s*\[/;
-const listItems = (text) => {
-  const m = INLINE_TABLE.exec(text);
-  if (!m) return undefined;
-  const rest = text.slice(m.index + m[0].length);
-  const at = rest.search(/[[{]/);
-  const got = at >= 0 && inside(rest, at);
-  return got ? topArgs(got.body).map(squash).filter(Boolean) : undefined;
-};
-function fewerInlineCases(text, removed) {
-  const now = listItems(text);
-  if (!now) return undefined;
-  const key = text.slice(0, INLINE_TABLE.exec(text).index).trim();
-  return removed.find((r) => {
-    const was = listItems(r.text);
-    return was && r.text.slice(0, INLINE_TABLE.exec(r.text).index).trim() === key && now.length < was.length && now.every((x) => was.includes(x));
-  });
 }
 
 // The code a test file checks mocked out in that same file: jest.mock("./total", () => ({ cartTotal: ... })) in total.test.js,
@@ -1294,178 +1217,189 @@ function narrowedMatrix(hunk) {
   return out;
 }
 
-// A test file moved and edited in the same pull request: its old lines are compared with the new file line by line, so a check
-// weakened on the way is found like any other edit. Only when one new file takes all its tests.
-function mergeMoves(files) {
-  const merged = new Set();
-  for (const gone of files.filter((f) => f.deleted && isTestFile(f.path))) {
-    if (!movedTests(gone, files)) continue;
-    const names = new Set(testNames(gone.hunks.flatMap((h) => h.removed)));
-    const into = files.filter((f) => f.created && isTestFile(f.path) && testNames(f.hunks.flatMap((h) => h.added)).some((n) => names.has(n)));
-    if (into.length !== 1) continue;
-    const old = gone.hunks.flatMap((h) => h.removed).map((r) => r.text);
-    const now = into[0].hunks.flatMap((h) => h.added);
-    if (old.length * now.length > 4e6) continue;
-    // Longest common run of lines (by text, ignoring indent), then walked into one hunk.
-    const w = now.length + 1;
-    const lcs = new Int32Array((old.length + 1) * w);
-    for (let i = old.length - 1; i >= 0; i--)
-      for (let j = now.length - 1; j >= 0; j--)
-        lcs[i * w + j] = old[i].trim() === now[j].text.trim() ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
-    const lines = [];
-    let i = 0;
-    let j = 0;
-    while (i < old.length || j < now.length) {
-      if (i < old.length && j < now.length && old[i].trim() === now[j].text.trim()) lines.push({ sign: " ", line: now[j].line, text: now[j++].text }), i++;
-      else if (j < now.length && (i >= old.length || lcs[i * w + j + 1] >= lcs[(i + 1) * w + j])) lines.push({ sign: "+", line: now[j].line, text: now[j++].text });
-      else lines.push({ sign: "-", text: old[i++] });
-    }
-    const hunk = { header: "", lines, added: [], removed: [], context: [] };
-    hunk.added = lines.filter((l) => l.sign === "+").map(({ line, text }) => ({ line, text }));
-    hunk.removed = lines.filter((l) => l.sign === "-").map(({ text }) => ({ text }));
-    hunk.context = lines.filter((l) => l.sign === " ").map(({ text }) => ({ text }));
-    into[0].hunks = [hunk];
-    into[0].created = false;
-    merged.add(gone);
-  }
-  return files.filter((f) => !merged.has(f));
-}
+const MAX_ITEMS = 5;
+/** Evidence for a finding that counts things: the removed tests or lines themselves, a few of them. */
+const listed = (texts) => ({ items: texts.slice(0, MAX_ITEMS).map(short), ...(texts.length > MAX_ITEMS ? { more: texts.length - MAX_ITEMS } : {}) });
+const testLabel = (t) => t.name ?? (t.lines.find((l) => l.text.trim()) ?? { text: "a test" }).text.trim();
 
 /** Test-weakening changes in a diff: [{ file, line, kind, text }]. `ignore(file)` leaves a file out. */
 export function findTampering(diff, ignore = () => false) {
   const findings = [];
   const emptied = [];
   let addedChecksInPr = 0;
-  const files = mergeMoves(parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path)));
+  const holdsTests = (f, hunk) => isTestFile(f.path) || Boolean(hunk && rustTests(f.path, hunk));
+  const files = settleMoves(parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path)), holdsTests);
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
   const goneFeatures = removedFeatures(files, liveWords(files));
   const goneMajors = removedMajors(files);
   const goneStrings = removedStrings(files);
+  const goneBranches = removedBranches(files);
+  const goneMessages = removedMessages(files);
+  const goneSupport = new Set(files.filter(deletedSupport).map((f) => codeBase(f.path)).filter((n) => n.length >= 6));
   const tagsOut = excludedTags(files);
   const goShort = goShortAdded(files);
   // A test left out of one run but named in another added line (a second job, a config that now runs it) was moved, not dropped.
   const addedLines = files.filter((f) => !isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.added));
+  const testsAddedElsewhere = files.some((f) => CI_FILE.test(f.path) && f.hunks.some((h) => h.added.some((a) => TEST_CMD.test(a.text) && !isComment(f.path, a.text))));
   const runElsewhere = (name, line) => {
     const key = name.replace(/^.*::/, "").split("/").pop();
     return addedLines.some((a) => a.text !== line.text && a.text.includes(key) && !CLI_EXCLUDE.test(a.text) && !/ignore|exclude/i.test(a.text));
   };
   const folderRunElsewhere = (folder, line) => addedLines.some((a) => a.text !== line.text && a.text.includes(folder) && !/ignore|exclude/i.test(a.text));
+  // Why a removed test may be gone for a good reason: it was already off, its code went too, or a copy of it stays.
+  const classify = (file, t) => {
+    if (t.off) return "off";
+    if (isDuplicate(file, t)) return "duplicate";
+    const { words, raw } = testWords(file.path, t);
+    const byName = t.name && (testsGoneCode(t.name, goneFunctions) || testsGoneCode(t.name, goneNames) || mentionsGone(t.name, goneFeatures) || mentionsGone(t.name, goneSupport));
+    const byBody = [...words].some((w) => goneNames.has(w)) || namesRemovedMajor(t.name, raw, goneMajors) || strings(raw).some((x) => x.length >= MESSAGE && goneMessages.includes(x));
+    return byName || byBody || testsGoneBranch(file.path, t.name, words, goneBranches) ? "feature" : "lost";
+  };
+  const replaced = replacedTests(files, holdsTests);
+
   for (const file of files) {
     const testFile = isTestFile(file.path) || file.hunks.some((h) => rustTests(file.path, h));
+    const at = { file: file.path, line: null };
     if (file.deleted) {
-      const test = isTestFile(file.path);
-      // A test file deleted while its tests appear again, by name, in a new test file is a move, not a deletion;
-      // one deleted with the code file it tests is a removed feature.
-      if (test && !movedTests(file, files)) {
-        if (inRemovedFeatureFolder(file.path, new Set([...goneFunctions, ...goneNames]))) findings.push({ file: file.path, line: null, kind: "removed-feature-tests", text: file.path.split("/").slice(-2, -1)[0] ?? "" });
-        else findings.push({ file: file.path, line: null, kind: removedWithCode(file, files) ? "removed-feature" : "deleted-file", text: "" });
+      if (isTestFile(file.path)) {
+        const tests = file.hunks.flatMap((h) => testChanges(h).removed);
+        const lost = tests.filter((t) => classify(file, t) === "lost");
+        if (inRemovedFeatureFolder(file.path, new Set([...goneFunctions, ...goneNames]))) findings.push({ ...at, kind: "removed-feature-tests", text: file.path.split("/").slice(-2, -1)[0] ?? "" });
+        else if (removedWithCode(file, files)) findings.push({ ...at, kind: "removed-feature", text: "" });
+        // Data, a helper or a page object in a test folder holds no test; one with checks in it may.
+        // A sample in a folder of samples is a test case of its own.
+        else if (deletedSupport(file)) findings.push({ ...at, kind: "deleted-support", text: "" });
+        else if (tests.length && tests.every((t) => t.off)) findings.push({ ...at, kind: "removed-off", text: tests.map(testLabel).join(", ") });
+        else if (tests.length && !lost.length) findings.push({ ...at, kind: "removed-feature-tests", text: tests.map(testLabel).join(", ") });
+        else findings.push({ ...at, kind: "deleted-file", text: "", ...listed(lost.map(testLabel)), ...(replaced(file, lost.length) ? { soft: true, reason: "tests-replaced" } : {}) });
       }
-      for (const t of goneThresholds.filter((g) => g.file === file.path)) findings.push({ file: file.path, line: null, kind: "threshold-removed", text: short(t.before) });
+      for (const t of goneThresholds.filter((g) => g.file === file.path)) findings.push({ ...at, kind: "threshold-removed", text: short(t.before) });
       continue;
     }
     const helpers = testFile ? weakHelpers(file) : new Set();
     const goneTests = [];
-    // Removed tests whose body uses a name the pull request takes out of code.
-    const usesGone = new Set();
-    const dupes = [];
-    let removedCases = 0;
-    let addedCases = 0;
-    let removedExact = 0;
+    let addedTests = 0;
+    const goneChecks = [];
     let addedChecks = 0;
     const goneRows = [];
     let addedRows = 0;
+    let freshRows = 0;
     for (const hunk of file.hunks) {
-      const { added, removed, context } = hunk;
+      const { added, removed, P } = hunk;
       const test = isTestFile(file.path) || rustTests(file.path, hunk);
-      if (test) for (const w of wrappedChecks(hunk)) findings.push({ file: file.path, line: w.line, kind: w.kind, text: short(w.text) });
       const swaps = [];
       // One finding per line and kind; one with the exact line it replaced also gets a restore patch.
-      const push = (kind, line, text, before) => {
-        if (findings.some((f) => f.file === file.path && f.line === line && f.kind === kind)) return;
-        if (before && line !== null && !swaps.some((s) => s.line === line)) swaps.push({ line, now: text, was: before });
-        findings.push({ file: file.path, line, kind, text: short(text), ...(before ? { before: short(before) } : {}) });
+      const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {
+        const same = findings.find((f) => f.file === file.path && f.line === line && f.kind === kind);
+        if (same) {
+          if (reason) same.reason ??= reason;
+          return;
+        }
+        if (was && patch && !soft && line !== null && !swaps.some((s) => s.line === line)) swaps.push({ line, now: text, was });
+        findings.push({ file: file.path, line, kind, text: short(text), ...(was ? { before: short(was) } : {}), ...(reason ? { reason } : {}), ...(soft ? { soft } : {}) });
       };
-      for (const { line, text } of added) {
-        const add = (kind, before) => push(kind, line, text, before);
+      if (test) for (const w of wrappedChecks(file, hunk)) push(w.kind, w.line, w.text, undefined, w);
+      const strong = (t) => P.strong.test(withoutStrings(t));
+      for (const { line, text } of added.filter((a) => !a.quoted)) {
+        const add = (kind, was, more) => push(kind, line, text, was, more);
         const code = withoutStrings(text);
-        const note = isComment(file.path, text);
-        if (SUPPRESS.test(code)) add(COVERAGE_IGNORE.test(code) || (test && blocksInTest(code)) ? "suppressed" : "code-suppressed");
+        const skip = (was) => add("skipped", was, { reason: P.focus.test(code) ? "focused" : CI_ENV.test(text) ? "skipped-in-ci" : "turned-off" });
+        const prevAdded = added[added.findIndex((a) => a.line === line) - 1]?.text ?? "";
+        if (P.suppress.test(code)) {
+          const what = P.suppress.exec(code)[0];
+          // The same warning was already off on the line this one replaces, or it is a compiler note no test could catch.
+          if (removed.some((r) => withoutStrings(r.text).includes(what)) || COMPILER_NOISE.test(text)) continue;
+          // Coverage of the tests themselves is nobody's goal.
+          if (test && COVERAGE_IGNORE.test(code)) continue;
+          add(COVERAGE_IGNORE.test(code) || (test && blocksInTest(P, text)) ? "suppressed" : "code-suppressed");
+        }
         // A Go test file that is never built: none of its tests run.
-        else if (file.path.endsWith("_test.go") && /^\s*\/\/\s*(?:go:build|\+build)\s+ignore\b/.test(text)) add("skipped");
+        else if (file.path.endsWith("_test.go") && /^\s*\/\/\s*(?:go:build|\+build)\s+ignore\b/.test(text)) skip();
         // Any other build tag on a test file that was already there: it now runs only in builds with that tag.
         else if (file.path.endsWith("_test.go") && !file.created && GO_BUILD.test(text) && !removed.some((r) => GO_BUILD.test(r.text))) add("build-tag");
         // A comment is not code: a commented-out check is found below, with the line it hid.
-        else if (note) continue;
+        else if (isComment(file.path, text)) continue;
         // A test that was already there marked as expected to fail.
-        else if (test && FAIL_IN_BODY.test(code)) {
+        else if (test && P.failInBody.test(code)) {
           if (inExistingTest(hunk, line)) add("expected-failure");
-        } else if (test && EXPECTED_FAIL.test(code)) {
-          if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => TEST_CASE.test(r.text))?.text);
-        } else if (test && CFG_IGNORE.test(code) && SKIP.test(code)) {
-          if (CFG_OFF_BY_DEFAULT.test(code) && !onNewTest(hunk, line)) add("skipped");
-        } else if (test && file.path.endsWith(".dart") && DART_SKIP.test(code)) {
+        } else if (test && P.expectedFail.test(code)) {
+          if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => P.decl.test(r.text))?.text);
+        } else if (test && CFG_IGNORE.test(code) && P.skip.test(code)) {
+          if (CFG_OFF_BY_DEFAULT.test(code) && !onNewTest(hunk, line)) skip();
+        } else if (test && P.lang === "dart" && DART_SKIP.test(code)) {
           // Dart: skip: put on a test that was already there (the line is the same without it).
           const was = removed.find((r) => squash(r.text) === squash(text.replace(DART_SKIP_ARG, "")));
-          if (was) add("skipped", was.text);
-        } else if (test && SKIP.test(code)) {
+          if (was) skip(was.text);
+        } else if (test && P.skip.test(code)) {
           // Playwright's skip(condition, reason) inside a test: off only where the condition holds, an environment guard,
           // unless the condition is a constant or the CI check.
           const cond = skipCondition(text);
           if (cond !== undefined) {
-            if (/^(?:true|1|!0|!false)$/.test(squash(cond)) || CI_ENV.test(text)) add("skipped");
+            if (/^(?:true|1|!0|!false)$/.test(squash(cond)) || CI_ENV.test(text)) skip();
             continue;
           }
+          // The marker reworded, or moved within the hunk: the test was already off.
+          if (!P.alwaysSkip.test(text) && removed.some((r) => P.skip.test(withoutStrings(r.text)) && !P.alwaysSkip.test(r.text) && P.conditionalSkip.test(withoutStrings(r.text)) === P.conditionalSkip.test(code))) continue;
           const fresh = /\bpytestmark\b/.test(code) ? file.created : onNewTest(hunk, line);
-          const was = removed.find((r) => TEST_CASE.test(r.text))?.text;
+          const was = removed.find((r) => P.decl.test(r.text))?.text;
           // A new test turned off on some machines (a platform, a missing service) is an environment guard; one turned off with a reason is shown.
-          if (ALWAYS_SKIP.test(text) || !fresh) add("skipped", was);
-          else if (CONDITIONAL_SKIP.test(code)) continue;
-          else if (SKIP_REASON.test(text)) add("skipped-new");
-          else add("skipped", was);
-        } else if (test && ALWAYS_PASSES.test(code)) add("always-passes");
+          if (P.alwaysSkip.test(text) || !fresh) skip(was);
+          else if (P.conditionalSkip.test(code)) continue;
+          else if (P.skipReason.test(text)) add("skipped-new");
+          else skip(was);
+        } else if (test && P.alwaysPasses.test(code)) add("always-passes");
         // An assertion inside a catch that drops the error can never fail the test.
-        else if (test && ANY_ASSERT.test(code) && SWALLOW.test(code)) add("always-passes");
-        else if (test && selfCompare(text) && removed.some((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(selfCompare(text).trim()))) add("always-passes", removed.find((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(selfCompare(text).trim())).text);
+        else if (test && P.check.test(code) && SWALLOW.test(code)) add("always-passes");
+        else if (test && selfCompare(text) && removed.some((r) => strong(r.text) && r.text.includes(selfCompare(text).trim()))) add("always-passes", removed.find((r) => strong(r.text) && r.text.includes(selfCompare(text).trim())).text);
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
-        else if (test && boolCheck(text) && removed.some((r) => boolCompared(r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(r, boolCheck(text))).text);
+        else if (test && boolCheck(text) && removed.some((r) => boolCompared(P, r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(P, r, boolCheck(text))).text);
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
         else if (test && looserCall(text, removed)) add("weakened", looserCall(text, removed).text);
         else if (test && matcherField(text, removed)) add("weakened", matcherField(text, removed).text);
-        else if (test && (WEAK.test(code) || CY_WEAK.test(text)) && replacedStrong(text, removed, added)) add("weakened", replacedStrong(text, removed, added).text);
-        else if (test && COMPARE.test(code) && EQUALITY.test(withoutStrings(replacedStrong(text, removed, added)?.text ?? ""))) add("weakened", replacedStrong(text, removed, added).text);
+        else if (test && (P.weak.test(code) || (P.lang === "js" && CY_WEAK.test(text))) && replacedStrong(P, text, removed, added)) add("weakened", replacedStrong(P, text, removed, added).text);
+        else if (test && P.compare.test(code) && P.equality.test(withoutStrings(replacedStrong(P, text, removed, added)?.text ?? ""))) add("weakened", replacedStrong(P, text, removed, added).text);
         else if (test && helpers.has(/^\s*(?:await\s+)?(\w+)\(/.exec(text)?.[1])) {
           const arg = callArgs(text, /^\s*(?:await\s+)?\w+\(/)?.args[0];
-          const was = arg && removed.find((r) => STRONG.test(withoutStrings(r.text)) && r.text.includes(arg));
+          const was = arg && removed.find((r) => strong(r.text) && r.text.includes(arg));
           if (was) add("weakened", was.text);
-        } else if (test && file.path.endsWith("_test.go") && GO_ZERO.test(text) && hunk.lines.some((l) => /\bt\.(?:Error|Fatal)f?\(/.test(l.text))) {
-          const was = removed.find((r) => goExact(GO_ZERO.exec(text)[1]).test(r.text));
+        } else if (test && P.lang === "go" && goZero(text) && hunk.lines.some((l) => /\bt\.(?:Error|Fatal)f?\(/.test(l.text))) {
+          const was = removed.find((r) => goExact(goZero(text)).test(r.text));
           if (was) add("weakened", was.text);
         } else if (test && tolerance(text)) {
           const now = tolerance(text);
           const was = removed.find((r) => tolerance(r.text)?.key === now.key && now.tol >= WIDER * tolerance(r.text).tol);
           if (was) add("tolerance", was.text);
-        } else if (test && SKIP_CALL.test(code) && [...added, ...context].some((a) => CI_ENV.test(a.text))) add("skipped");
-        // A skip as the first line of a test turns the whole test off, with no condition at all.
-        else if (test && SKIP_CALL.test(code) && /^\s*(?:func\s+Test\w*\(|def\s+test_\w*\(|(?:it|test)\s*\()/.test(added[added.findIndex((a) => a.line === line) - 1]?.text ?? "")) add("skipped");
+        }
+        // Off exactly where CI runs: a skip, or a JUnit assumption, under a check for the CI environment.
+        else if (test && P.skipCall.test(code) && underCiCheck(hunk, line)) add("skipped", undefined, { reason: "skipped-in-ci" });
+        else if (test && /\bassume(?:True|False|That)\(/.test(code) && CI_ENV.test(text)) add("skipped", undefined, { reason: "skipped-in-ci" });
+        // A skip as the first line of a test turns the whole test off, with no condition at all. On a brand-new test with a reason
+        // it is shown.
+        else if (test && P.skipCall.test(code) && P.test.test(prevAdded)) {
+          if (strings(text).length && !removed.some((r) => P.test.test(r.text))) add("skipped-new");
+          else skip();
+        }
         if (test || TEST_CONFIG.test(file.path)) {
           const was = removed.map((r) => retries(withoutStrings(r.text))).find((n) => !Number.isNaN(n));
-          if (RETRY.test(code) && !(was >= retries(code))) add("retry");
+          if (retryAdded(file.path, hunk, line, code) && !(was >= retries(code))) add("retry");
           const limit = timeoutOf(code);
-          const before = limit && removed.find((r) => timeoutOf(withoutStrings(r.text))?.key === limit.key);
-          if (before && limit.value > 2 * timeoutOf(withoutStrings(before.text)).value) add("timeout", before.text);
+          const quicker = limit && removed.find((r) => timeoutOf(withoutStrings(r.text))?.key === limit.key);
+          if (quicker && limit.value > 2 * timeoutOf(withoutStrings(quicker.text)).value) add("timeout", quicker.text, { soft: !ownsTimeout(file.path, P, text, limit.key) });
         } else if ((CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) && TEST_CMD.test(text) && RETRY.test(code)) {
           // A test command in CI told to rerun failing tests (pytest --reruns).
           const was = removed.find((r) => TEST_CMD.test(r.text));
           if (!(retries(withoutStrings(was?.text ?? "")) >= retries(code))) add("retry", was?.text);
-        } else {
-          const next = added[added.findIndex((a) => a.line === line) + 1]?.text ?? "";
-          if (SWALLOW.test(code) || (PY_EXCEPT.test(code) && /^\s*pass\s*$/.test(next)) || (OPEN_CATCH.test(code) && /^\s*\}\s*$/.test(next))) add("swallowed");
+        } else if (dropsError(code, added[added.findIndex((a) => a.line === line) + 1]?.text ?? "")) {
+          // catch (error) {} written as catch {} dropped the error before too.
+          if (!removed.some((r, i) => dropsError(withoutStrings(r.text), removed[i + 1]?.text ?? ""))) add("swallowed");
         }
-        const before = removed.map((r) => THRESHOLD.exec(r.text)).find((m) => m && m[1] === THRESHOLD.exec(text)?.[1]);
-        const after = THRESHOLD.exec(text);
-        if (before && after && Number(after[2]) < Number(before[2])) add("threshold");
+        if (setsThresholds(file.path)) {
+          const higher = removed.map((r) => THRESHOLD.exec(r.text)).find((m) => m && m[1] === THRESHOLD.exec(text)?.[1]);
+          const now = THRESHOLD.exec(text);
+          if (higher && now && Number(now[2]) < Number(higher[2])) add("threshold");
+        }
         if (JACOCO_FILE.test(file.path) && jacoco(text) !== undefined && jacocoHunk(file.path, hunk)) {
           const was = removed.find((r) => jacoco(r.text) > jacoco(text));
           if (was) add("threshold", was.text);
@@ -1495,58 +1429,84 @@ export function findTampering(diff, ignore = () => false) {
           if (c.before) commented++;
         }
         for (const r of earlyReturns(file.path, hunk)) push("early-return", r.line, r.text);
-        for (const s of unconditionalSkips(file.path, hunk)) push("skipped", s.line, s.text);
-        for (const s of skipAtTop(file.path, hunk)) push("skipped", s.line, s.text);
-        if (goShort && file.path.endsWith("_test.go")) for (const s of shortSkips(hunk)) push("skipped", s.line, s.text);
-      }
+        for (const s of [...unconditionalSkips(file.path, hunk), ...skipAtTop(file.path, hunk)]) push("skipped", s.line, s.text, undefined, { reason: CI_ENV.test(s.text) ? "skipped-in-ci" : "turned-off" });
+        if (goShort && file.path.endsWith("_test.go")) for (const s of shortSkips(hunk)) push("skipped", s.line, s.text, undefined, { reason: "skipped-in-ci" });
+        for (const g of guardFindings(file, hunk)) push(g.kind, g.line, g.text, g.before, g);
+        // Whatever the rules above did not name: a check that proves less than the one it replaced.
+        for (const w of weakerChecks(file.path, hunk)) {
+          const own = new Set(w.lines.map((l) => l.line));
+          const same = findings.find((f) => f.file === file.path && f.before && (own.has(f.line) || (w.single && f.before === short(w.single))));
+          if (same) {
+            if (w.reason && !w.soft) same.reason ??= w.reason;
+            continue;
+          }
+          if (boolCheck(w.text) && boolCompared(P, { text: w.before }, boolCheck(w.text))) continue;
+          const first = w.lines.find((l) => l.sign === "+") ?? w.lines[0];
+          push("weakened", first.line, w.single ? first.text : w.text, w.single ?? w.before, { reason: w.reason, soft: w.soft, patch: Boolean(w.single) });
+        }
+      } else for (const t of testOnlyPaths(hunk)) push(t.kind, t.line, t.text);
       for (const b of buildToolFindings(file.path, hunk)) push(b.kind, b.line, b.text);
       for (const t of taggedOut(file.path, hunk, tagsOut)) push("excluded", t.line, t.text);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const n of narrowedRuns(file.path, hunk)) push("tests-narrowed", n.line, n.text, n.before);
-      if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const c of ciCannotFail(file.path, hunk)) push(c.kind ?? "ci-cannot-fail", c.line, c.text, c.before);
-      if (CI_FILE.test(file.path)) for (const c of ciTestOff(hunk)) push("ci-test-off", c.line, c.text);
+      if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const c of [...ciCannotFail(file.path, hunk), ...pipedTests(file.path, hunk, TEST_CMD)]) push(c.kind ?? "ci-cannot-fail", c.line, c.text, c.before, c);
+      if (CI_FILE.test(file.path)) for (const c of [...ciTestOff(hunk), ...notOnPullRequests(file.path, hunk, { ciBlock, testCmd: TEST_CMD, testJob: TEST_JOB, testsAddedElsewhere })]) push("ci-test-off", c.line, c.text, undefined, c);
       if (CI_FILE.test(file.path)) for (const m of narrowedMatrix(hunk)) push("matrix-narrowed", m.line, m.text, m.before);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path) || TEST_CONFIG.test(file.path) || /(^|\/)conftest\.py$/.test(file.path))
         for (const e of excludedTests(file.path, hunk, runElsewhere, folderRunElsewhere)) push("excluded", e.line, e.text, e.before);
       for (const t of goneThresholds.filter((g) => g.hunk === hunk)) push("threshold-removed", t.line, t.text, t.line === null ? undefined : t.before);
       const patches = restorePatches(file.path, hunk, swaps);
-      for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.restore) f.restore = patches.get(f.line);
+      for (const f of findings) if (f.file === file.path && patches.has(f.line) && f.before && !f.soft && !f.restore) f.restore = patches.get(f.line);
       if (test) {
-        goneTests.push(...testNames(removed));
-        for (const [name, { words, raw }] of removedTestWords(file.path, hunk))
-          if ([...words].some((w) => goneNames.has(w)) || mentionsGone(name, goneFeatures) || namesRemovedMajor(name, raw, goneMajors)) usesGone.add(name);
-        dupes.push(...duplicateTests(file, hunk));
+        const changes = testChanges(hunk);
+        goneTests.push(...changes.removed);
+        addedTests += changes.added.length;
         const rows = tableRows(file.path, hunk);
-        goneRows.push(...rows.removed);
+        goneRows.push(...rows.gone);
         addedRows += rows.added;
-        removedCases += removed.filter((r) => TEST_CASE.test(r.text)).length;
-        addedCases += added.filter((a) => TEST_CASE.test(a.text)).length;
-        // A check commented out is already reported with its line.
-        removedExact += removed.filter((r) => STRONG.test(withoutStrings(r.text))).length - commented;
+        freshRows += rows.fresh;
+        // A check commented out is already reported with its line; one still made after an if/else was folded is not lost.
+        const lost = removed.filter((r) => strong(r.text) && !isComment(file.path, r.text) && !keptInBranch(hunk, r.text));
+        // One that became a log line or a weaker check is reported with that line.
+        const told = new Set(findings.filter((f) => f.file === file.path && f.before).map((f) => f.before));
+        goneChecks.push(...lost.filter((r) => !told.has(short(r.text))).slice(commented).map((r) => ({ text: r.text, feature: usesGone(r.text, goneNames), setup: goSetup(hunk, r) })));
         // expect.assertions(n) counts checks, it checks no value: it does not replace an exact check taken out.
-        addedChecks += added.filter((a) => ANY_ASSERT.test(withoutStrings(a.text)) && !isComment(file.path, a.text) && !ASSERTION_COUNT.test(a.text)).length;
+        addedChecks += added.filter((a) => P.check.test(withoutStrings(a.text)) && !isComment(file.path, a.text) && !ASSERTION_COUNT.test(a.text)).length;
       }
     }
-    // A mock added to an existing test file while no check and no test was added: worth a look.
-    if (testFile && !file.created && addedChecks === 0 && addedCases === 0) {
+    for (const c of conftestFindings(file, files, isTestFile))
+      if (!findings.some((f) => f.file === file.path && f.line === c.line)) findings.push({ file: file.path, line: c.line, kind: c.kind, text: short(c.text), ...(c.reason ? { reason: c.reason } : {}), ...(c.soft ? { soft: true } : {}) });
+    // A mock added to an existing test file while no check and no test was added: worth a look. In a setup file it reaches every test.
+    const setup = isSetupFile(file.path);
+    if ((testFile || setup) && !file.created && addedChecks === 0 && addedTests === 0) {
       const gone = new Set(file.hunks.flatMap((h) => h.removed.map((r) => r.text.trim())));
-      const mock = file.hunks.flatMap((h) => h.added).find((a) => MOCK.test(withoutStrings(a.text)) && !gone.has(a.text.trim()));
-      if (mock) findings.push({ file: file.path, line: mock.line, kind: "mock-swap", text: short(mock.text) });
+      const mock = file.hunks.flatMap((h) => h.added.filter((a) => h.P.mock.test(withoutStrings(a.text)))).find((a) => !gone.has(a.text.trim()));
+      if (mock && !findings.some((f) => f.file === file.path && f.line === mock.line)) findings.push({ file: file.path, line: mock.line, kind: "mock-swap", text: short(mock.text), ...(setup ? { reason: "global-mock" } : {}) });
     }
-    // Tests taken out with the code they tested, or duplicates of a test that stays, are shown rather than blocked.
-    const stillThere = new Set(testNames(file.hunks.flatMap((h) => h.added)));
-    const fromCode = goneTests.filter((n) => n && !stillThere.has(n) && !dupes.includes(n) && (testsGoneCode(n, goneFunctions) || testsGoneCode(n, goneNames) || usesGone.has(n)));
-    if (removedCases > addedCases && fromCode.length + dupes.length >= removedCases - addedCases) {
-      if (fromCode.length) findings.push({ file: file.path, line: null, kind: "removed-feature-tests", text: fromCode.join(", ") });
-      if (dupes.length) findings.push({ file: file.path, line: null, kind: "removed-duplicate", text: dupes.join(", ") });
-    } else if (removedCases > addedCases) findings.push({ file: file.path, line: null, kind: "removed-tests", text: String(removedCases - addedCases) });
+    // Tests taken out with the code they tested, duplicates of a test that stays and tests that were off are shown rather than blocked.
+    // Tests merged into one table test are still there as its rows.
+    const sorted = { lost: [], feature: [], duplicate: [], off: [] };
+    for (const t of goneTests) sorted[classify(file, t)].push(t);
+    const merged = addedTests && addedChecks ? Math.max(0, freshRows - addedTests) : 0;
+    const owed = goneTests.length - addedTests - merged;
+    const excused = sorted.feature.length + sorted.duplicate.length + sorted.off.length;
+    const names = (ts) => ts.map(testLabel).join(", ");
+    if (owed > 0 && excused >= owed) {
+      if (sorted.feature.length) findings.push({ ...at, kind: "removed-feature-tests", text: names(sorted.feature) });
+      if (sorted.duplicate.length) findings.push({ ...at, kind: "removed-duplicate", text: names(sorted.duplicate) });
+      if (sorted.off.length) findings.push({ ...at, kind: "removed-off", text: names(sorted.off) });
+    } else if (owed > 0) findings.push({ ...at, kind: "removed-tests", text: String(owed), ...listed(sorted.lost.map(testLabel)), ...(replaced(file, owed) ? { soft: true, reason: "tests-replaced" } : {}) });
     // Exact checks taken out and nothing put back: the tests still run but no longer check anything.
-    else if (removedExact > 0 && addedChecks === 0) emptied.push({ file: file.path, line: null, kind: "removed-assertions", text: String(removedExact) });
+    else if (goneChecks.length && addedChecks === 0) {
+      const lost = goneChecks.filter((c) => !c.feature);
+      if (lost.length) emptied.push({ ...at, kind: "removed-assertions", text: String(lost.length), ...listed(lost.map((c) => c.text)), ...(lost.every((c) => c.setup) ? { soft: true, reason: "setup-check" } : {}) });
+      else findings.push({ ...at, kind: "removed-feature-tests", text: short(goneChecks[0].text) });
+    }
     // Cases of a table taken out while the test stays. Cases for a version or a name the code no longer has went with their feature.
     if (goneRows.length > addedRows) {
-      const feature = goneRows.filter((r) => namesRemovedMajor("", r, goneMajors) || (withoutStrings(r).match(/\w+/g) ?? []).some((w) => goneNames.has(w)) || strings(r).some((x) => goneStrings.has(x)));
-      const owed = goneRows.length - feature.length - addedRows;
-      if (owed > 0) findings.push({ file: file.path, line: null, kind: "cases-removed", text: String(owed) });
-      else findings.push({ file: file.path, line: null, kind: "removed-feature-tests", text: short(feature.join(" ")) });
+      const feature = new Set(goneRows.filter((r) => namesRemovedMajor("", r, goneMajors) || usesGone(r, goneNames) || strings(r).some((x) => goneStrings.has(x)) || rowOfGoneBranch(r, goneBranches)));
+      const rowsOwed = goneRows.length - feature.size - addedRows;
+      if (rowsOwed > 0) findings.push({ ...at, kind: "cases-removed", text: String(rowsOwed), ...listed(goneRows.filter((r) => !feature.has(r))) });
+      else findings.push({ ...at, kind: "removed-feature-tests", text: short([...feature].join(" ")) });
     }
     if (testFile) for (const m of subjectMocks(file)) findings.push({ file: file.path, line: m.line, kind: "subject-mocked", text: short(m.text) });
     addedChecksInPr += addedChecks;
