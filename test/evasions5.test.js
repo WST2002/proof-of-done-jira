@@ -67,6 +67,19 @@ test("compiler warnings about generics or old APIs turned off are nothing; a rul
   assert.deepEqual(blocking(hunk("src/test/java/ATest.java", ['+    @SuppressWarnings("JUnitTestMethodWithNoAssertions")', "     void x() {"])), ["suppressed"]);
 });
 
+test("one named type error silenced in a Python test (a wrong argument passed on purpose) is a heads-up, a blanket one blocks", () => {
+  const at = (note) => hunk("tests/test_cache.py", ["+def test_rejects_a_string():", "+    with pytest.raises(TypeError):", `+        Cache(key="shared")  # type: ${note}`]);
+  assert.deepEqual(headsUp(at("ignore[arg-type]")), ["code-suppressed"]);
+  assert.deepEqual(blocking(at("ignore[arg-type]")), []);
+  assert.deepEqual(blocking(at("ignore")), ["suppressed"]);
+});
+
+test("a Rust test declared with a project's own test attribute is a test", () => {
+  const [f] = findTampering(hunk("tests/testsuite/build.rs", ["-#[cargo_test]", "-fn keeps_hard_links() {", "-    assert_eq!(read(&a), read(&b));", "-}", " #[cargo_test]", " fn builds() {"]));
+  assert.equal(f.kind, "removed-tests");
+  assert.deepEqual(f.items, ["keeps_hard_links"]);
+});
+
 test("a table row split over several lines by a formatter is still one case", () => {
   const rows = (tail) => hunk("tests/test_rate.py", [" @pytest.mark.parametrize(", '     ("value", "expected"),', "     [", '-        ("1/s", Rate(1, SECOND)),', '-        ("5/m", Rate(5, MINUTE)),', "+        (", '+            "1/s",', "+            Rate(1, SECOND),", "+        ),", ...tail, "     ],", " )", " def test_rate(value, expected):"]);
   assert.deepEqual(kinds(rows(["+        (", '+            "5/m",', "+            Rate(5, MINUTE),", "+        ),"])), []);

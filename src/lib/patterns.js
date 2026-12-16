@@ -184,7 +184,7 @@ const TABLES = {
     js: [/^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*(?<=\.(?:skipIf|runIf))\s*\(|^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*\s*(?:\(\s*(?:["'`[]|$|[\w.$]+\s*[,(+)])|`)/],
     py: [/^\s*(?:async\s+)?def\s+test/],
     go: [/^\s*func\s+Test\w*\(/],
-    rs: [/^\s*#\[(?:\w+::)*(?:test|rstest)\b[^\]]*\]/],
+    rs: [/^\s*#\[(?:\w+::)*\w*test\b[^\]]*\]/],
     java: [/^\s*public\s+void\s+test\w*\s*\(/],
     jvm: [/@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|Property)\b/],
     kt: [/^\s*(?:it|test|should|scenario|expect)\s*\(\s*["]/],
@@ -217,7 +217,7 @@ const TABLES = {
   // One named warning or lint rule turned off leaves every test as it was; a blanket one can hide a broken test.
   namedSuppress: {
     js: [/eslint-disable(?:-next-line|-line)?\s+(?!\*\/)[@\w]/],
-    py: [/#\s*noqa:\s*\w/],
+    py: [/#\s*noqa:\s*\w|#\s*type:\s*ignore\[\w/],
     go: [/\/\/\s*nolint:\s*\w/],
     jvm: [/@Suppress(?:Warnings)?\b/],
     cs: [/#pragma\s+warning\s+disable\s+\w/],

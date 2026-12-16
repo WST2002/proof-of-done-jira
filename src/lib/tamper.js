@@ -30,7 +30,7 @@ const DART_SKIP_ARG = /\s*,\s*skip\s*:\s*(?:true|(["'])(?:\\.|(?!\1)[^\\])*\1)/;
 // Cypress: what a should() checks is a string, so it is matched on the line as written.
 const CY_WEAK = /\.should\(\s*["'](?:be\.visible|exist|not\.be\.empty|be\.ok)["']\s*\)/;
 const TEST_RULE = /\b(?:jest|vitest|mocha|jasmine|playwright|cypress|no-only-tests|ava|qunit)\/|\btesting-library\/await-|\bJUnit\w*/;
-const TEST_GUARD_SUPPRESS = /@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore/;
+const TEST_GUARD_SUPPRESS = /@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore(?!\[)/;
 const blocksInTest = (P, code) => !P.namedSuppress.test(code) || TEST_RULE.test(code) || TEST_GUARD_SUPPRESS.test(code);
 // Java, Kotlin and C# warnings about generics, old APIs and names nobody uses.
 const COMPILER_NOISE = /@Suppress(?:Warnings)?\(\s*\{?\s*(?:(?:value|names)\s*=\s*)?["'](?:unchecked|rawtypes|deprecation|removal|serial|unused|resource|cast|UNCHECKED_CAST|DEPRECATION|UNUSED\w*|USELESS\w*)["']|#pragma\s+warning\s+disable\s+(?:CS|IDE|xUnit|SA|NU)?\d/;
