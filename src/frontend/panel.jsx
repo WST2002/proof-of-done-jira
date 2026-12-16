@@ -13,7 +13,7 @@ function headline(result, key) {
   if (result.overridden) return { appearance: "warning", title: "Done by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
   if (result.skipped) return { appearance: "success", title: "No code needed", body: result.message };
   if (result.done) return { appearance: "success", title: "Ready for Done", body: "Every linked pull request is merged, its checks passed and its tests were kept honest. Next: move it to Done." };
-  if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "information", title: "No pull request yet", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". Work with no code can carry the label no-code.` };
+  if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "warning", title: "Can't move to Done yet: no pull request", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". If this work needs no code, add the label no-code to the work item, then press Check again.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
   if (result.problems?.some((p) => p.kind === "tampering")) {
@@ -135,7 +135,7 @@ function Override({ onDone }) {
   };
   return (
     <Stack space="space.075">
-      <Text>Why is this work done anyway? The reason is posted on the work item with your name.</Text>
+      <Text>Why is this work done anyway? The reason is posted on the work item with your name and listed on the project's Proof of Done dashboard. The work item can then move to Done; a new commit on the pull request ends the override.</Text>
       <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: rounding change approved by finance, see FIN-12" />
       <Inline space="space.100" shouldWrap>
         <Button appearance="warning" onClick={send} isDisabled={busy}>
@@ -218,6 +218,7 @@ function Panel() {
     <Stack space="space.150">
       <SectionMessage appearance={head.appearance} title={head.title}>
         {head.body ? <Text>{head.body}</Text> : null}
+        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>If Done is missing from the status menu or a move to Done is refused, this is why.</Text> : null}
         {others.length ? (
           <Stack space="space.050">
             {others.map((p, i) => (

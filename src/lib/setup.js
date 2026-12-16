@@ -3,7 +3,7 @@
 const has = (list, rule) => (list ?? []).some((r) => r.ruleKey === rule.ruleKey && r.parameters?.key === rule.id);
 
 /** workflow and statuses from POST /rest/api/3/workflows; validator/condition are this app's rules from /workflows/capabilities. */
-export function planSetup({ workflow, statuses, validator, condition }) {
+export function planSetup({ workflow, statuses, validator, condition, hideDone = true }) {
   const doneRefs = new Set(statuses.filter((s) => s.statusCategory === "DONE").map((s) => s.statusReference));
   const nameOf = (ref) => statuses.find((s) => s.statusReference === ref)?.name ?? ref;
   const changes = [];
@@ -15,7 +15,7 @@ export function planSetup({ workflow, statuses, validator, condition }) {
       next.validators = [...(t.validators ?? []), { ruleKey: validator.ruleKey, parameters: { key: validator.id } }];
       add.push("validator");
     }
-    if (!has(t.conditions?.conditions, condition)) {
+    if (hideDone && !has(t.conditions?.conditions, condition)) {
       next.conditions = { operation: "ALL", conditionGroups: t.conditions?.conditionGroups ?? [], conditions: [...(t.conditions?.conditions ?? []), { ruleKey: condition.ruleKey, parameters: { key: condition.id } }] };
       add.push("condition");
     }

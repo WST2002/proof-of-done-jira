@@ -38,3 +38,13 @@ test("a workflow that already has both is reported as already set up", () => {
   assert.equal(plan.alreadyDone, true);
   assert.deepEqual(plan.changes, []);
 });
+
+test("without hideDone only the validator is added, and a validator-only workflow counts as set up", () => {
+  const plan = planSetup({ workflow, statuses, validator: VAL, condition: COND, hideDone: false });
+  assert.ok(plan.changes.length > 0);
+  assert.ok(plan.changes.every((c) => c.add.length === 1 && c.add[0] === "validator"));
+  const set = plan.update.workflows[0];
+  assert.ok(set.transitions.every((t) => !(t.conditions?.conditions ?? []).some((c) => c.ruleKey === COND.ruleKey)));
+  const again = planSetup({ workflow: { ...workflow, transitions: set.transitions }, statuses, validator: VAL, condition: COND, hideDone: false });
+  assert.equal(again.alreadyDone, true);
+});

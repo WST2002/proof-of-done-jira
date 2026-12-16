@@ -1,6 +1,6 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 // What to do right after setup, so the first check is one step away.
@@ -34,23 +34,28 @@ function Setup() {
   const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [hideDone, setHideDone] = useState(false);
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
   }, []);
 
-  const look = async (key) => {
+  const look = async (key, hide = hideDone) => {
     setProject(key);
     setResult(null);
     setPreview(null);
     setBusy(true);
-    setPreview(await invoke("previewSetup", { projectKey: key }));
+    setPreview(await invoke("previewSetup", { projectKey: key, hideDone: hide }));
     setBusy(false);
+  };
+  const toggleHide = (e) => {
+    setHideDone(e.target.checked);
+    if (project) look(project, e.target.checked);
   };
   const apply = async () => {
     setBusy(true);
-    setResult(await invoke("applySetup", { projectKey: project }));
-    setPreview(await invoke("previewSetup", { projectKey: project }));
+    setResult(await invoke("applySetup", { projectKey: project, hideDone }));
+    setPreview(await invoke("previewSetup", { projectKey: project, hideDone }));
     setBusy(false);
   };
 
@@ -58,7 +63,8 @@ function Setup() {
   return (
     <Stack space="space.150">
       <Strong>Step 2: Turn it on for a project</Strong>
-      <Text>Pick a project to see its status and what turning it on changes:</Text>
+      <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
+      <Checkbox isChecked={hideDone} onChange={toggleHide} label="Also hide Done while the last check failed (stricter, but Jira then shows no reason on the board: people must open the work item's Proof of Done section)" />
       <Inline space="space.100" shouldWrap>
         {projects.map((p) => (
           <Button key={p.key} appearance={project === p.key ? "primary" : "default"} onClick={() => look(p.key)}>
