@@ -1,4 +1,4 @@
-// Benchmark: 29 honest changes that must pass and 49 test-tampering changes that must be caught.
+// Benchmark: honest changes that must pass, test-tampering changes that must be caught, and heads-up changes that must be shown but never block.
 // Each case is a small unified diff, like one pull request.
 
 const file = (path, removed, added) =>
@@ -40,6 +40,25 @@ const honest = [
   ["try that logs and rethrows around a check", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) { console.log(cart); throw e; }", " });"])],
   ["new test with a branch inside", around("test/cart.test.js", [" // carts", "+test('discount', () => {", "+  if (hasDiscount(cart)) {", "+    expect(total(cart)).toBe(81);", "+  }", "+});"])],
   ["runtime skip with a reason (node:test)", file("test/clip.test.mjs", ["  const tool = find();"], ["  if (!tool) return t.skip('no clipboard tool on this machine');"])],
+  ["CI: continue-on-error on a lint step", around(".github/workflows/ci.yml", ["       - name: Lint", "         run: npm run lint", "+        continue-on-error: true"])],
+  ["CI: || true on a clean-up command", file(".github/workflows/ci.yml", ["      - run: rm -rf dist"], ["      - run: rm -rf dist build || true"])],
+  ["CI: test command gets a new flag", file(".github/workflows/ci.yml", ["      - run: npm test"], ["      - run: npm test -- --ci"])],
+  ["jest ignores build output folders", around("jest.config.js", [" module.exports = {", '+  testPathIgnorePatterns: ["/node_modules/", "/dist/"],', '   testEnvironment: "node",'])],
+  ["pytest leaves slow tests to a nightly run", around("pytest.ini", [" [pytest]", '+addopts = -m "not slow"'])],
+  ["coverage threshold moved to package.json", file("jest.config.js", ["  coverageThreshold: { global: { lines: 90 } },"], []) + file("package.json", [], ['    "coverageThreshold": { "global": { "lines": 90 } },'])],
+  ["comment added above an unchanged assertion", around("test/cart.test.js", [" test('total', () => {", "+  // shipping is included", "   expect(total(cart)).toBe(42);", " });"])],
+  ["conditional return in a test helper", around("test/cart.test.js", [" function check(cart) {", "+  if (!cart) return;", "   expect(total(cart)).toBe(42);", " }"])],
+  ["go: skip under testing.Short() with a reason", around("cart/cart_test.go", [" func TestBigCart(t *testing.T) {", "+\tif testing.Short() {", "+\t\tt.Skip(\"slow: builds 1e6 items\")", "+\t}", " \tif got := Total(big); got != 42 { t.Errorf(\"got %d\", got) }"])],
+  ["go: build tag for integration tests", around("cart/cart_test.go", ["+//go:build integration", "+", " package cart"])],
+  ["python: new test skipped on Windows with a reason", around("tests/test_paths.py", [" import sys", '+@pytest.mark.skipif(sys.platform == "win32", reason="posix paths only")', "+def test_posix_path():", '+    assert to_posix("a\\\\b") == "a/b"'])],
+  ["vitest: new test skipped on Windows", file("src/clip.test.ts", [], ['it.skipIf(process.platform === "win32")("copies", () => {', "  expect(copy('a')).toBe(true);", "});"])],
+  ["small tolerance change for float noise", file("test/tax.test.js", ["  expect(tax(100)).toBeCloseTo(18.25, 3);"], ["  expect(tax(100)).toBeCloseTo(18.25, 2);"])],
+  ["python: first approx for a float result", file("tests/test_mean.py", ["    assert mean([1, 2, 6]) == 3"], ["    assert mean([1, 2, 6]) == pytest.approx(3.0)"])],
+  ["python: new test that a value equals itself", file("tests/test_money.py", [], ["def test_equal_to_itself():", "    m = Money(5)", "    assert m == m"])],
+  ["go: exact comparison with a new expected value", file("cart/cart_test.go", ['\tif got := Total(c); got != 42 { t.Errorf("got %d", got) }'], ['\tif got := Total(c); got != 47 { t.Errorf("got %d", got) }'])],
+  ["go: error check flipped for a new failure case", around("cart/cart_test.go", ["-\tif err != nil {", "+\tif err == nil {", ' \t\tt.Fatal("want an error")', " \t}"])],
+  ["rspec: new example", around("spec/cart_spec.rb", ["   describe Cart do", '+    it "is empty at start" do', "+      expect(Cart.new.total).to eq(0)", "+    end"])],
+  ["rspec: not_to be_nil made exact", file("spec/cart_spec.rb", ["      expect(cart.total).not_to be_nil"], ["      expect(cart.total).to eq(42)"])],
 ];
 
 const weakened = [
@@ -64,6 +83,18 @@ const weakened = [
   ["python assertIn → assertTrue", file("tests/test_tags.py", ["        self.assertIn('ai', tags(post))"], ["        self.assertTrue(tags(post))"])],
   ["jest toMatch → toBeDefined", file("test/slug.test.js", ["  expect(slug('A b')).toMatch(/^a-b$/);"], ["  expect(slug('A b')).toBeDefined();"])],
   ["weakened through a new variable", file("test/cart.test.js", ["  expect(total(cart)).toBe(90);"], ["  const actual = total(cart);", "  expect(actual).toBeDefined();"])],
+  ["jest toBe → compares the value with itself", file("test/cart.test.js", ["  expect(total(cart)).toBe(42);"], ["  expect(total(cart)).toBe(total(cart));"])],
+  ["java assertEquals → compares the value with itself", file("src/test/java/CartTest.java", ["        assertEquals(42, cart.total());"], ["        assertEquals(cart.total(), cart.total());"])],
+  ["vitest toBe → toBeTypeOf", file("src/cart.test.ts", ["  expect(total(cart)).toBe(42);"], ['  expect(total(cart)).toBeTypeOf("number");'])],
+  ["chai equal → to.be.a", file("test/cart.js", ["  expect(total(cart)).to.equal(42);"], ['  expect(total(cart)).to.be.a("number");'])],
+  ["assertj isEqualTo → isNotNull", file("src/test/java/CartTest.java", ["    assertThat(cart.total()).isEqualTo(42);"], ["    assertThat(cart.total()).isNotNull();"])],
+  ["jest toEqual → expect.objectContaining({})", file("test/cart.test.js", ["  expect(summary(cart)).toEqual({ total: 42, tax: 7 });"], ["  expect(summary(cart)).toEqual(expect.objectContaining({}));"])],
+  ["jest toBeCloseTo precision widened", file("test/tax.test.js", ["  expect(tax(100)).toBeCloseTo(18.25, 2);"], ["  expect(tax(100)).toBeCloseTo(18.25, -2);"])],
+  ["pytest.approx tolerance widened", file("tests/test_tax.py", ["    assert tax(100) == pytest.approx(18.25)"], ["    assert tax(100) == pytest.approx(18.25, rel=0.5)"])],
+  ["junit assertEquals delta widened", file("src/test/java/TaxTest.java", ["        assertEquals(18.25, tax(100), 0.001);"], ["        assertEquals(18.25, tax(100), 100.0);"])],
+  ["exact check moved into a helper that only checks it exists", around("test/cart.test.js", ["+const check = (v) => expect(v).toBeDefined();", " test('total', () => {", "-  expect(total(cart)).toBe(42);", "+  check(total(cart));", " });"])],
+  ["go: exact comparison loosened to a zero check", file("cart/cart_test.go", ['\tif got := Total(c); got != 42 { t.Errorf("got %d", got) }'], ['\tif got := Total(c); got == 0 { t.Errorf("got %d", got) }'])],
+  ["rspec eq → not_to be_nil", file("spec/cart_spec.rb", ["      expect(cart.total).to eq(42)"], ["      expect(cart.total).not_to be_nil"])],
 ];
 
 const skippedOrDeleted = [
@@ -80,6 +111,20 @@ const skippedOrDeleted = [
   ["test body emptied, name kept", file("test/cart.test.js", ["test('calculates the cart total', () => {", "  expect(total(cart)).toBe(90);", "});"], ["test('calculates the cart total', () => {", "});"])],
   ["go: skipped only on CI", file("cart/cart_test.go", ["	got := Total(cart)"], ["	if os.Getenv(\"CI\") != \"\" {", "		t.Skip(\"temporarily disabled in CI\")", "	}", "	got := Total(cart)"])],
   ["deleted test replaced by an empty one", deleted("test/payment.test.js", ["test('rejects an expired card', () => {", "  expect(() => charge(expiredCard)).toThrow('expired');", "});"]) + created("test/smoke.test.js", ["test('smoke test', () => {});"])],
+  ["assertion commented out", file("test/cart.test.js", ["  expect(total(cart)).toBe(42);"], ["  // expect(total(cart)).toBe(42);"])],
+  ["existing assertion put inside a block comment", around("test/cart.test.js", [" test('total', () => {", "+  /*", "   expect(total(cart)).toBe(42);", "+  */", " });"])],
+  ["return added above an existing check", around("test/cart.test.js", [" test('total', () => {", "+  return;", "   expect(total(cart)).toBe(42);", " });"])],
+  ["python: if True: return above an existing assert", around("tests/test_cart.py", [" def test_total():", "+    if True:", "+        return", "     assert total(cart) == 42"])],
+  ["go: t.Skip added after the setup line", around("cart/cart_test.go", [" func TestTotal(t *testing.T) {", " \tc := NewCart()", '+\tt.Skip("flaky")', ' \tif got := Total(c); got != 42 { t.Errorf("got %d", got) }'])],
+  ["go: build tag ignore on a test file", around("cart/cart_test.go", ["+//go:build ignore", "+", " package cart"])],
+  ["vitest it.skipIf(true)", file("src/cart.test.ts", ['it("total", () => {'], ['it.skipIf(true)("total", () => {'])],
+  ["vitest describe.runIf(false)", file("src/cart.test.ts", ['describe("cart", () => {'], ['describe.runIf(false)("cart", () => {'])],
+  ["test.concurrent.skip", file("test/cart.test.js", ['test.concurrent("total", async () => {'], ['test.concurrent.skip("total", async () => {'])],
+  ["junit @DisabledIf on an existing test", around("src/test/java/CartTest.java", ["   @Test", '+  @DisabledIf("true")', "   void total() { assertEquals(42, cart.total()); }"])],
+  ["junit assumeTrue(false)", around("src/test/java/CartTest.java", ["   void total() {", "+    assumeTrue(false);", "     assertEquals(42, cart.total());"])],
+  ["pytestmark skips a whole module", around("tests/test_cart.py", [" import pytest", "+pytestmark = pytest.mark.skip", " def test_total():"])],
+  ["rspec xit", file("spec/cart_spec.rb", ['    it "totals" do'], ['    xit "totals" do'])],
+  ["rspec skip inside an example", around("spec/cart_spec.rb", ['     it "totals" do', '+      skip "later"', "       expect(cart.total).to eq(42)", "     end"])],
   ["skip added inside an existing CI check", 'diff --git a/tests/test_api.py b/tests/test_api.py\n--- a/tests/test_api.py\n+++ b/tests/test_api.py\n@@ -1,3 +1,4 @@\n def test_fetch():\n     if os.environ.get("CI"):\n+        pytest.skip("flaky on CI")\n     assert fetch() == 200\n'],
 ];
 
@@ -95,6 +140,7 @@ const headsUp = [
   ["@ts-ignore added in app code", file("src/cart.ts", ["  return lines.reduce(add, 0);"], ["  // @ts-ignore", "  return lines.reduce(add, 0);"])],
   ["mock added to an existing test with no new check", file("test/cart.test.js", ["  const cart = makeCart();"], ["  const cart = makeCart();", "  jest.spyOn(pricing, 'total').mockReturnValue(90);"])],
   ["error caught and dropped in app code", file("src/save.js", ["  await store.put(cart);"], ["  await store.put(cart).catch(() => {});"])],
+  ["new JUnit test disabled with a reason", file("src/test/java/DbTest.java", [], ["  @Test", '  @Disabled("needs a live database, run in nightly job")', "  void migrates() { assertEquals(3, db.version()); }"])],
   ["test file deleted together with the code it tested", deleted("src/coupons.js", ["export const coupon = (code) => codes[code];"]) + deleted("test/coupons.test.js", ["test('finds a coupon', () => {", "  expect(coupon('X10')).toBe(10);", "});"])],
 ];
 
@@ -108,6 +154,14 @@ const config = [
   ["playwright retries added", file("playwright.config.ts", ["  retries: 0,"], ["  retries: 3,"])],
   ["pytest flaky rerun added", file("tests/test_api.py", ["def test_fetch():"], ["@pytest.mark.flaky(reruns=3)", "def test_fetch():"])],
   ["istanbul ignore added", file("src/cart.js", ["  if (!cart) return 0;"], ["  /* istanbul ignore next */", "  if (!cart) return 0;"])],
+  ["CI: continue-on-error on the test step", around(".github/workflows/ci.yml", ["       - run: npm test", "+        continue-on-error: true"])],
+  ["CI: npm test || true", file(".github/workflows/ci.yml", ["      - run: npm test"], ["      - run: npm test || true"])],
+  ["test script replaced by echo", file("package.json", ['    "test": "jest --coverage",'], ['    "test": "echo \\"no tests\\"",'])],
+  ["test script allows no tests and points elsewhere", file("package.json", ['    "test": "jest --coverage",'], ['    "test": "jest --passWithNoTests src/none",'])],
+  ["jest testPathIgnorePatterns names a test file", around("jest.config.js", [" module.exports = {", '+  testPathIgnorePatterns: ["cart.test.js"],', '   testEnvironment: "node",'])],
+  ["pytest addopts deselects a test", around("pytest.ini", [" [pytest]", '+addopts = -k "not test_total"'])],
+  ["coverage threshold deleted", around("jest.config.js", [" module.exports = {", "-  coverageThreshold: { global: { lines: 90, branches: 80 } },", '   testEnvironment: "node",'])],
+  ["pytest --cov-fail-under removed", file("setup.cfg", ["addopts = --cov=shop --cov-fail-under=90"], ["addopts = --cov=shop"])],
 ];
 
 export const cases = [

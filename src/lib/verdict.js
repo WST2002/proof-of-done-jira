@@ -25,6 +25,12 @@ const WHY = {
   timeout: "A slow or hanging test now gets far more time before it fails.",
   retry: "A test that fails now and then is run again until it passes once.",
   swallowed: "The error is caught and ignored, so the caller never learns something went wrong.",
+  "ci-cannot-fail": "The tests still run, but a failure no longer turns CI red, so a green check proves nothing.",
+  excluded: "Those tests are still in the repository, but the runner no longer picks them up, so they cannot fail.",
+  "threshold-removed": "CI no longer checks how much of the code the tests reach, so untested code can go green.",
+  "commented-out": "The check is still in the file, but as a comment it never runs, so a wrong result can go green.",
+  "early-return": "The checks are still in the test, but it stops before it reaches them, so it passes whatever the code does.",
+  tolerance: "The check now accepts results far from the right value, so a wrong result can still go green.",
 };
 
 function prProblems(pr, warnings, { reviewRequired = false } = {}) {

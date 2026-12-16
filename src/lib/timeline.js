@@ -13,6 +13,12 @@ const SAYS = {
   threshold: "lowered a coverage threshold",
   timeout: "raised a test timeout",
   retry: "added retries to a failing test",
+  "ci-cannot-fail": "made the CI test run unable to fail",
+  excluded: "stopped the runner from running named tests",
+  "threshold-removed": "removed a coverage threshold",
+  "commented-out": "commented out an existing check",
+  "early-return": "returned from a test before its checks",
+  tolerance: "widened a check's tolerance",
 };
 
 /** commits: [{ sha, message, date, diff, ci: "passed" | "failed" | "running" | "none" }] oldest first. */

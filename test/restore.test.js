@@ -110,3 +110,16 @@ test("checks weakened far apart in one hunk get their own patches, and both appl
   const once = apply(a.restore, "test/cart.test.js", now);
   assert.equal(apply(b.restore, "test/cart.test.js", once), now.replace("toBeDefined()", "toBe(90)").replace("toBeTruthy()", "toBe(18)"));
 });
+
+test("a commented-out check and a CI test step made unable to fail come with patches git applies", () => {
+  const commented = "diff --git a/test/pay.test.js b/test/pay.test.js\n--- a/test/pay.test.js\n+++ b/test/pay.test.js\n@@ -1,3 +1,3 @@\n test('pays', () => {\n-  expect(pay(10)).toBe(true);\n+  // expect(pay(10)).toBe(true);\n });\n";
+  const [c] = findTampering(commented);
+  assert.equal(c.kind, "commented-out");
+  const now = "test('pays', () => {\n  // expect(pay(10)).toBe(true);\n});\n";
+  assert.equal(apply(c.restore, "test/pay.test.js", now), now.replace("// ", ""));
+  const ci = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,3 +1,3 @@\n     steps:\n-      - run: npm test\n+      - run: npm test || true\n";
+  const [f] = findTampering(ci);
+  assert.equal(f.kind, "ci-cannot-fail");
+  const yml = "    steps:\n      - run: npm test || true\n";
+  assert.equal(apply(f.restore, ".github/workflows/ci.yml", yml), "    steps:\n      - run: npm test\n");
+});
