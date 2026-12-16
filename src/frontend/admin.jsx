@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
+import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
 
 // What to do right after setup, so the first check is one step away.
 function TryIt({ project }) {
@@ -28,7 +29,7 @@ function TryIt({ project }) {
 }
 
 // Preview, then apply: the validator and condition on the chosen project's transitions into Done.
-function Setup() {
+function Setup({ refresh }) {
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -38,7 +39,7 @@ function Setup() {
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
-  }, []);
+  }, [refresh]);
 
   const look = async (key, hide = hideDone) => {
     setProject(key);
@@ -147,8 +148,84 @@ function GithubAccess({ refresh }) {
   );
 }
 
+// One click to a working example: the DEMO project, its four work items and the check on its Done transition.
+const DEMO_STEPS = [
+  ["demoProject", "Creating the project (1 of 3)"],
+  ["demoItems", "Adding four work items (2 of 3)"],
+  ["applySetup", "Turning on the check (3 of 3)"],
+];
+
+function Demo({ onReady }) {
+  const [state, setState] = useState(null);
+  const [step, setStep] = useState(null);
+  const [error, setError] = useState(null);
+  const [made, setMade] = useState(false);
+
+  useEffect(() => {
+    invoke("demoState").then((r) => setState(r.ok ? r.state : "none")).catch(() => setState("none"));
+  }, []);
+
+  const create = async () => {
+    setError(null);
+    for (const [name, label] of DEMO_STEPS) {
+      setStep(label);
+      const r = await invoke(name, { projectKey: DEMO_KEY }).catch((e) => ({ ok: false, message: e.message }));
+      if (!r.ok || r.state === "taken") {
+        setStep(null);
+        if (r.state === "taken") setState("taken");
+        else setError(r.message);
+        return;
+      }
+    }
+    setStep(null);
+    setMade(true);
+    setState("ready");
+    onReady();
+  };
+
+  if (!state) return <Spinner label="Looking for the demo project" />;
+  if (state === "ready") {
+    return (
+      <SectionMessage appearance={made ? "success" : "discovery"} title={made ? "The demo project is ready" : "Try it on the demo project"}>
+        <Stack space="space.050">
+          <Text>{`Open a work item, look at Proof of Done in its right column, then move it to Done.${made ? "" : " If the check is not on yet, pick DEMO in Step 2."}`}</Text>
+          {DEMO_ITEMS.map((item, i) => (
+            <Text key={item.summary}>
+              <Link href={`/browse/${DEMO_KEY}-${i + 1}`} openNewTab>{`${DEMO_KEY}-${i + 1}`}</Link>
+              {`: ${item.shows}`}
+            </Text>
+          ))}
+        </Stack>
+      </SectionMessage>
+    );
+  }
+  if (state === "taken") {
+    return (
+      <SectionMessage appearance="information" title="Try it on your own project">
+        <Text>This site already has a DEMO project with other work in it, so the demo was not added. Connect a repository in Step 1, then turn the check on in Step 2.</Text>
+      </SectionMessage>
+    );
+  }
+  return (
+    <SectionMessage appearance="discovery" title="See it working first">
+      <Stack space="space.100">
+        <Text>One click creates a demo project with four work items, linked to real pull requests in a public repository, and turns the check on for it. Your other projects are not touched, and you can delete it at any time.</Text>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Button appearance="primary" onClick={create} isDisabled={Boolean(step)}>
+            {state === "partial" ? "Finish the demo project" : "Create the demo project"}
+          </Button>
+          {step ? <Spinner label={step} /> : null}
+          {step ? <Text>{step}</Text> : null}
+        </Inline>
+        {error ? <ErrorMessage>{`The demo project is not finished: ${error}`}</ErrorMessage> : null}
+      </Stack>
+    </SectionMessage>
+  );
+}
+
 function Admin() {
   const [repos, setRepos] = useState(null);
+  const [demoMade, setDemoMade] = useState(false);
   const [token, setToken] = useState("");
   const [skipLabel, setSkipLabel] = useState("");
   const [warnProjects, setWarnProjects] = useState("");
@@ -191,9 +268,7 @@ function Admin() {
   return (
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
-      <SectionMessage appearance="discovery" title="Try it on a demo project (about 5 minutes)">
-        <Text>Create a company-managed Jira project with the key DEMO and four work items (DEMO-1 to DEMO-4). No repository or token is needed: DEMO reads a public demo repository. Then open DEMO-2 and its Proof of Done section in the right column to see a blocked one. Turn it on for DEMO in Step 2 to block Done.</Text>
-      </SectionMessage>
+      <Demo onReady={() => setDemoMade(true)} />
       <Strong>Step 1: Connect your repositories</Strong>
 
       <Stack space="space.100">
@@ -257,7 +332,7 @@ function Admin() {
       </Inline>
       {saved ? <SectionMessage appearance="success" title="Saved" /> : null}
 
-      <Setup />
+      <Setup refresh={demoMade} />
 
       <Overview />
 
