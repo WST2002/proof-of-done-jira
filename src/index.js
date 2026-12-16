@@ -6,6 +6,7 @@ import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } f
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
 import { planSetup } from "./lib/setup.js";
+import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue } from "./lib/demo.js";
 import { verdict } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { overrideFor, checkReason } from "./lib/override.js";
@@ -369,6 +370,54 @@ resolver.define("applySetup", admin(async ({ payload }) => {
   } catch (e) {
     return { ok: false, message: e.message };
   }
+}));
+
+// --- demo project: created as the admin who pressed the button, in steps short enough for one call each -----------
+// Reads the four work items one by one: Jira's search lags a few seconds behind a create.
+async function readDemo() {
+  const res = await api.asUser().requestJira(route`/rest/api/3/project/${DEMO_KEY}?expand=insight`, { headers: { Accept: "application/json" } });
+  if (res.status === 404) return demoState(null, []);
+  const project = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(project.errorMessages?.[0] ?? `Jira ${res.status}`);
+  const found = await Promise.all(DEMO_ITEMS.map(async (_, n) => {
+    const item = await api.asUser().requestJira(route`/rest/api/3/issue/${`${DEMO_KEY}-${n + 1}`}?fields=summary`, { headers: { Accept: "application/json" } });
+    return item.ok ? item.json() : null;
+  }));
+  const issues = found.filter(Boolean).map((i) => ({ key: i.key, summary: i.fields?.summary }));
+  if (issues.length < DEMO_ITEMS.length && (project.insight?.totalIssueCount ?? 0) > issues.length) return { state: "taken", missing: [] };
+  return demoState(project, issues);
+}
+
+const demoStep = (fn) => admin(async (req) => {
+  try {
+    return { ok: true, ...(await fn(req)) };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+resolver.define("demoState", demoStep(async () => ({ state: (await readDemo()).state })));
+
+resolver.define("demoProject", demoStep(async ({ context }) => {
+  const { state } = await readDemo();
+  if (state === "none") await jiraAs("asUser", route`/rest/api/3/project`, { method: "POST", body: JSON.stringify(demoProject(context.accountId)) });
+  return { state: state === "none" ? "partial" : state };
+}));
+
+resolver.define("demoItems", demoStep(async () => {
+  const { state, missing } = await readDemo();
+  if (state !== "partial") return { state };
+  const meta = await jiraAs("asUser", route`/rest/api/3/issue/createmeta/${DEMO_KEY}/issuetypes?maxResults=50`);
+  const types = meta.issueTypes ?? meta.values ?? [];
+  // One after another: the keys DEMO-1 to DEMO-4 must come out in this order.
+  for (const item of missing) {
+    const body = demoIssue(item, types);
+    if (!body) throw new Error("The DEMO project has no work type a work item can be created with.");
+    const want = `${DEMO_KEY}-${DEMO_ITEMS.indexOf(item) + 1}`;
+    const { key } = await jiraAs("asUser", route`/rest/api/3/issue`, { method: "POST", body: JSON.stringify(body) });
+    if (key !== want) throw new Error(`Jira created ${key} instead of ${want}, because this DEMO project had work items before. Delete the DEMO project, empty it from the trash, and try again.`);
+  }
+  return { state: "ready" };
 }));
 
 export const handler = resolver.getDefinitions();

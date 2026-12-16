@@ -87,7 +87,7 @@ Some changes are shown as a heads-up, not a block, because they are often delibe
 ## What you get
 
 - **A Proof of Done box on every work item:** the same check before anyone tries Done, with each pull request, its CI checks, every problem found and a **Check again** button.
-- **Done is hidden while the last check failed** (optional workflow condition), and checked again at the moment someone moves the work item.
+- **A blocked move says why**, at the moment someone moves the work item. Teams that want it stricter can also hide Done while the last check failed (one tick on the settings page).
 - **Test timeline:** every commit of the pull request with its CI result, marking the commit where CI turned green after the tests were changed.
 - **Restore this check:** every weakened or skipped test comes with a small patch that puts the exact line back (`git apply` ready), in the panel, in Rovo and in the fix task. A finding with no patch comes with one next step, and removed tests, checks and table cases are listed by name. It is a suggestion to review: the app never changes your code.
 - **Create a task to fix this:** one click turns a block into a sub-task (or linked Task) with the file, line, before and after, the restore patch, and the pull request link written in. No duplicates.
@@ -126,8 +126,8 @@ You need to be a Jira admin on the site. Nothing is downloaded or installed on y
 4. **Add a token if you need one** (same page), then press **Save**. Tokens are stored encrypted and never shown again.
    - **GitHub:** needed for private repositories, and recommended for public ones (GitHub allows only 60 requests an hour without a token). On GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Choose only the repositories you use, and give read-only access to Contents, Pull requests, Commit statuses and Actions. For public repositories, "Public repositories" access is enough. Pick an expiry date far enough ahead.
    - **Bitbucket Cloud:** needed for private repositories. Create an API token for your Atlassian account with read access to repositories and pull requests, and enter it as `email:api-token`.
-5. **Turn it on for a project.** On the same page, under **Turn it on for a project**, pick the project. Proof of Done previews which transitions into Done get its validator and condition; nothing changes until you press **Apply**.
-   - Use a company-managed project: the validator and condition are added to its workflow.
+5. **Turn it on for a project.** On the same page, under **Turn it on for a project**, pick the project. Proof of Done previews which transitions into Done get its check; nothing changes until you press **Apply**. Tick **Also hide Done while the last check failed** if you want the stricter version.
+   - Use a company-managed project: the check is added to its workflow.
 6. **Link your pull requests.** Put the work item key in the pull request title or branch name, for example `SHOP-12: fix checkout total` or branch `SHOP-12-checkout`.
 7. **Work with no code** (design, research, a meeting): add the label `no-code` to the work item and it moves to Done without a pull request. You can rename that label on the settings page.
 
@@ -144,19 +144,18 @@ forge deploy
 forge install
 ```
 
-### Or try the demo first (5 minutes)
+### Or try the demo first (2 minutes)
 
 1. [Install Proof of Done for Jira](https://developer.atlassian.com/console/install/487a9b05-d2bc-4e8f-98ce-2c533e95676f?signature=AYABeLyYHAf3L0Qs27bv3Z4tZGYAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBxXFnmAqMkSCyl6leOTM7vgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJqZCVzW%2FRJw46Tz%2FQIBEIA7KpCT9ZAQwFJsiwTrSbSKKgdRQWmd%2FjUuSXbGYWf2JKynvqBa%2F6pgANm%2BkirVwQ87I84ioBd6pe1JkcEAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHzrqE7iuvRTZcycSDL2vL%2BAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMYTwAiUE9gVwinAxTAgEQgDtCr1tNBFtw8PO6nP%2BYM4Mj2FAxgXzP2tuvr1UHfYqaQDskqtHZB8zGjxZpadCx1rcIhwf0ABZcFLYGhAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAV3faaMp3F5mck34LGGuVGMAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxGhCxxWC6o0pXlPaYCARCAOy4FJhD2J%2FQANeRhmYUO4jYqEJlO75s%2FjAmcHkBWRSuvXa92N96t2FuQxly5jqyCs%2BF7NjAN8IvIR%2FhlAgAAAAAMAAAQAAAAAAAAAAAAAAAAALVIl5LUghVGwavqcP55yxH%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADK99sYebOv93AEzsLX4dWYBUbD%2B%2Fu17vEQkU3HAUr3Joqfo8yyUG%2FsSXoLFX4uKG0hv7DVa%2FFg6ocDIbB3mnr2uJn0%3D&product=jira) on your site (choose your site, then **Get app**).
-2. Create a company-managed project with the key **DEMO** and four work items (DEMO-1 to DEMO-4). Nothing to connect: a project with the key DEMO reads the public [demo repository](https://github.com/WST2002/proof-of-done-demo).
-3. Jira settings → Apps → **Proof of Done settings** → **Turn it on for a project** → DEMO → **Apply**.
-4. Move each work item to Done. A blocked move shows an error with the reason. Once a work item's Proof of Done panel has checked it, **Done disappears** from its transition menu until the problem is fixed, and the panel says why.
+2. Jira settings → Apps → **Proof of Done settings** → **Create the demo project**. In about ten seconds it makes a DEMO project with four work items and turns the check on for it. Nothing to connect: DEMO reads the public [demo repository](https://github.com/WST2002/proof-of-done-demo).
+3. Open the work items from the links on that page and move each one to Done. A blocked move shows an error with the reason, and the **Proof of Done** section in the work item's right column shows the file, the line and the patch that restores the test.
 
 | Work item | Pull request | What happens |
 |---|---|---|
 | DEMO-1 | adds a discount and a test for the exact new value | moves to Done and gets an audit receipt |
-| DEMO-2 | changes rounding and loosens the test to `assert.ok` | blocked (or Done hidden): an exact assertion was weakened, with file and line |
-| DEMO-3 | changes free shipping and skips its test | blocked (or Done hidden): a test was skipped |
-| DEMO-4 | first commit fails CI, second loosens the test and CI goes green | blocked (or Done hidden); **Show test timeline** points at the commit where CI turned green |
+| DEMO-2 | changes rounding and loosens the test to `assert.ok` | blocked: an exact assertion was weakened, with file and line |
+| DEMO-3 | changes free shipping and skips its test | blocked: a test was skipped |
+| DEMO-4 | first commit fails CI, second loosens the test and CI goes green | blocked; **Show test timeline** points at the commit where CI turned green |
 
 The four pull requests are HONEST, WEAKENED ASSERTION, SKIPPED TEST and GREEN AFTER WEAKENING. All four are merged with green CI; only the honest one is really done.
 
@@ -269,7 +268,7 @@ Every block names the file and line, so a person can always see why.
 - `read:jira-work`: read the work item, its labels and the last check result.
 - `write:jira-work`: save the check result on the work item, post the audit receipt and override comments, and create the fix task when someone presses Create a task to fix this.
 - `read:jira-user`: check whether the person pressing Override is a project or Jira admin.
-- `manage:jira-configuration`: add the validator and condition to a workflow, only when an admin presses Apply on the settings page.
+- `manage:jira-configuration`: create the demo project and add the check to a workflow, only when an admin presses the button for it on the settings page.
 - `storage:app`: keep the settings and the encrypted tokens.
 - Outside Jira it talks only to `api.github.com` and `api.bitbucket.org`, to read pull requests and CI results.
 
