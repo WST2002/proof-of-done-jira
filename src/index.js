@@ -5,7 +5,7 @@ import resolverModule from "@forge/resolver";
 import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } from "./lib/github.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
-import { planSetup, sharedNote } from "./lib/setup.js";
+import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
 import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue } from "./lib/demo.js";
 import { verdict } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
@@ -357,23 +357,24 @@ const listProjects = () => allPages((startAt) => jira(route`/rest/api/3/project/
 
 async function projectPlans({ projectKey, on, hideDone }) {
   const project = await jira(route`/rest/api/3/project/${projectKey}`);
-  if (project.style === "next-gen") return { project: project.name, teamManaged: true, plans: [] };
+  if (project.style === "next-gen") return { project: project.name, teamManaged: true, plans: [], locked: [] };
   const schemes = await jira(route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
   const scheme = schemes.values?.[0]?.workflowScheme;
   const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
   const read = await jira(route`/rest/api/3/workflows?expand=values.transitions`, { method: "POST", body: JSON.stringify({ workflowNames: names }) });
-  const plans = [];
-  for (const workflow of read.workflows ?? []) {
+  const found = await Promise.all((read.workflows ?? []).map(async (workflow) => {
     // A scheme's default workflow can be one that no work type of this project uses: leave it alone.
     const users = await usedBy(workflow.id);
-    if (!users.includes(String(project.id))) continue;
+    if (!users.includes(String(project.id))) return null;
+    if (workflow.isEditable === false) return { locked: workflow.name };
     const caps = await jira(route`/rest/api/3/workflows/capabilities?workflowId=${workflow.id}`);
     const mine = (type, key) => (caps.forgeRules ?? []).find((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
     const validator = mine("Validator", "proof-of-done-validator");
     const condition = mine("Condition", "proof-of-done-condition");
-    if (validator && condition) plans.push({ ...planSetup({ workflow, statuses: read.statuses, validator, condition, on, hideDone }), others: users.filter((id) => id !== String(project.id)) });
-  }
-  return { project: project.name, teamManaged: false, plans };
+    if (!validator || !condition) return null;
+    return { ...planSetup({ workflow, statuses: read.statuses, validator, condition, on, hideDone }), others: users.filter((id) => id !== String(project.id)) };
+  }));
+  return { project: project.name, teamManaged: false, plans: found.filter((p) => p && !p.locked), locked: found.filter((p) => p?.locked).map((p) => p.locked) };
 }
 
 // What the admin chose on the page; hideDone stays undefined until the box is ticked or unticked.
@@ -383,10 +384,15 @@ resolver.define("projects", admin(async () => (await listProjects()).map((p) => 
 
 resolver.define("previewSetup", admin(async ({ payload }) => {
   try {
-    const { project, teamManaged, plans } = await projectPlans(setupChoice(payload));
+    const { project, teamManaged, plans, locked } = await projectPlans(setupChoice(payload));
     const keys = plans.some((p) => p.others.length) ? new Map((await listProjects()).map((p) => [String(p.id), p.key])) : new Map();
     const shared = (others) => sharedNote(others.map((id) => keys.get(id)).filter(Boolean));
-    return { ok: true, project, teamManaged, hidesDone: plans.some((p) => p.hidesDone), plans: plans.map(({ workflow, changes, alreadyDone, others }) => ({ workflow, changes, alreadyDone, shared: shared(others) })) };
+    return {
+      ok: true, project, teamManaged, locked,
+      hidesDone: plans.some((p) => p.hidesDone),
+      hasCheck: plans.some((p) => p.hasCheck),
+      plans: plans.map(({ workflow, changes, others }) => ({ workflow, lines: changeLines(changes), shared: shared(others) })),
+    };
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -395,8 +401,9 @@ resolver.define("previewSetup", admin(async ({ payload }) => {
 resolver.define("applySetup", admin(async ({ payload }) => {
   try {
     const { plans } = await projectPlans(setupChoice(payload));
-    for (const plan of plans.filter((p) => !p.alreadyDone)) await jira(route`/rest/api/3/workflows/update`, { method: "POST", body: JSON.stringify(plan.update) });
-    return { ok: true, applied: plans.filter((p) => !p.alreadyDone).length };
+    const update = oneUpdate(plans);
+    if (update) await jira(route`/rest/api/3/workflows/update`, { method: "POST", body: JSON.stringify(update) });
+    return { ok: true };
   } catch (e) {
     return { ok: false, message: e.message };
   }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planSetup, sharedNote } from "../src/lib/setup.js";
+import { planSetup, sharedNote, changeLines, oneUpdate } from "../src/lib/setup.js";
 
 const VAL = { ruleKey: "forge:expression-validator", id: "ari:x/static/proof-of-done-validator" };
 const COND = { ruleKey: "forge:expression-condition", id: "ari:x/static/proof-of-done-condition" };
@@ -83,4 +83,25 @@ test("the shared-workflow note names the other projects, and shortens a long lis
   assert.equal(sharedNote(["PAY"]), "This workflow is also used by PAY: the change applies there too.");
   assert.equal(sharedNote(["PAY", "WEB"]), "This workflow is also used by PAY and WEB: the change applies there too.");
   assert.equal(sharedNote(["A", "B", "C", "D", "E", "F", "G"]), "This workflow is also used by A, B, C, D, E and 2 more projects: the change applies there too.");
+});
+
+test("a preview says in one line per workflow what changes, however many transitions it has", () => {
+  const change = (transition, add = ["validator"], remove = []) => ({ transition, to: "Done", add, remove });
+  assert.deepEqual(changeLines([change("Close"), change("Cancel"), change("Close"), change("Complete")]), ['"Close", "Cancel" and "Complete" will run the check.']);
+  assert.deepEqual(changeLines([change("Done", ["validator", "condition"])]), ['"Done" will run the check.', '"Done" will be hidden while the last check failed.']);
+  assert.deepEqual(changeLines([change("Done", [], ["validator", "condition"])]), ['"Done" will no longer run the check.', '"Done" will no longer be hidden after a failed check.']);
+});
+
+test("all workflows go to Jira in one update, so a refusal leaves nothing half done", () => {
+  const second = { ...workflow, id: "wf2", name: "Bug workflow" };
+  const plans = [workflow, second].map((w) => planSetup({ workflow: w, statuses, validator: VAL, condition: COND }));
+  const update = oneUpdate(plans);
+  assert.deepEqual(update.workflows.map((w) => w.id), ["wf1", "wf2"]);
+  assert.equal(update.statuses.length, 2);
+  assert.equal(oneUpdate([planSetup({ workflow: withBoth, statuses, validator: VAL, condition: COND })]), null);
+});
+
+test("a plan knows whether the check is on anywhere, so a half set up project can be turned off", () => {
+  assert.equal(planSetup({ workflow, statuses, validator: VAL, condition: COND }).hasCheck, false);
+  assert.equal(planSetup({ workflow: withBoth, statuses, validator: VAL, condition: COND }).hasCheck, true);
 });

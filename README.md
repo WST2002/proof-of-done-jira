@@ -128,6 +128,7 @@ You need to be a Jira admin on the site. Nothing is downloaded or installed on y
    - **Bitbucket Cloud:** needed for private repositories. Create an API token for your Atlassian account with read access to repositories and pull requests, and enter it as `email:api-token`.
 5. **Turn it on for a project.** On the same page, under **Turn it on for a project**, pick the project. Proof of Done previews which transitions into Done get its check; nothing changes until you press **Apply**. Tick **Also hide Done while the last check failed** if you want the stricter version.
    - If other projects use the same workflow, the preview names them, because the check then applies there too.
+   - Jira does not let anyone change its built-in `jira` workflow. If some work types use it, the page says so; give them a workflow of your own to check them too.
    - To stop, pick the project again and press **Turn it off for this project**: only Proof of Done's own rules are taken out of the workflow.
    - Use a company-managed project: the check is added to its workflow.
 6. **Link your pull requests.** Put the work item key in the pull request title or branch name, for example `SHOP-12: fix checkout total` or branch `SHOP-12-checkout`.

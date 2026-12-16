@@ -16,7 +16,7 @@ function TryIt({ project }) {
           {": its pull request loosened a test."}
         </Text>
       ) : (
-        <Text>{`1. Open a ${project} work item whose key is in a pull request's title or branch name.`}</Text>
+        <Text>{`1. Open a work item in ${project} whose key is in a pull request's title or branch name.`}</Text>
       )}
       <Text>2. In the work item's right column, open the Proof of Done section: it shows what is missing, with file, line and the patch to restore a weakened test. Press Check again after a change.</Text>
       <Text>3. Move it to Done: it moves only if every check passes.</Text>
@@ -27,9 +27,6 @@ function TryIt({ project }) {
     </Stack>
   );
 }
-
-const RULE = { validator: "check on every move to Done", condition: "rule that hides Done while the last check failed" };
-const says = (c) => [c.add.length ? `gets the ${c.add.map((r) => RULE[r]).join(" and the ")}` : "", c.remove.length ? `loses the ${c.remove.map((r) => RULE[r]).join(" and the ")}` : ""].filter(Boolean).join("; it ");
 
 // Preview, then apply: turns the check on or off for the chosen project's transitions into Done.
 function Setup({ refresh }) {
@@ -77,7 +74,7 @@ function Setup({ refresh }) {
 
   const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
   const plans = preview?.plans ?? [];
-  const changing = plans.filter((p) => p.changes.length);
+  const changing = plans.filter((p) => p.lines.length);
   const company = preview?.ok && !preview.teamManaged;
   const isOn = company && plans.length > 0 && !changing.length && !off;
   return (
@@ -94,7 +91,7 @@ function Setup({ refresh }) {
           <Text>Open the project's settings, then Workflow, select the transition into Done and add the Proof of Done rule there.</Text>
         </SectionMessage>
       ) : null}
-      {company && !plans.length ? (
+      {company && !plans.length && !preview.locked.length ? (
         <SectionMessage appearance="warning" title="No workflow to add the check to">
           <Text>Jira returned no workflow in use for this project that apps can add a rule to. Give the project's work types a workflow in its settings, then pick the project again.</Text>
         </SectionMessage>
@@ -106,11 +103,7 @@ function Setup({ refresh }) {
         <SectionMessage appearance={off ? "warning" : "information"} title={`Nothing changes until you press ${off ? "Turn off" : "Apply"}`}>
           <Stack space="space.050">
             {changing.flatMap((p) => [
-              ...p.changes.map((c, i) => (
-                <Text key={`${p.workflow}-${i}`}>
-                  • {p.workflow}: the "{c.transition}" transition (to {c.to}) {says(c)}.
-                </Text>
-              )),
+              <Text key={p.workflow}>{`• ${p.workflow}: ${p.lines.join(" ")}`}</Text>,
               p.shared ? <Text key={`${p.workflow}-shared`}><Strong>{p.shared}</Strong></Text> : null,
             ])}
             <Inline space="space.100" shouldWrap>
@@ -124,12 +117,17 @@ function Setup({ refresh }) {
       ) : null}
       {isOn ? (
         <SectionMessage appearance="success" title={`Proof of Done is on for ${preview.project}`}>
-          <Stack space="space.100">
-            <TryIt project={project} />
-            <Inline>
-              <Button appearance="subtle" onClick={() => look(project, { turnOff: true })} isDisabled={busy}>Turn it off for this project</Button>
-            </Inline>
-          </Stack>
+          <TryIt project={project} />
+        </SectionMessage>
+      ) : null}
+      {company && !off && preview.hasCheck ? (
+        <Inline>
+          <Button onClick={() => look(project, { turnOff: true })} isDisabled={busy}>Turn it off for this project</Button>
+        </Inline>
+      ) : null}
+      {preview?.locked?.length ? (
+        <SectionMessage appearance="warning" title="Some work is not checked">
+          <Text>{`Jira does not let anyone change its built-in workflow "${preview.locked.join('", "')}", which some work types of this project use. Give them a workflow of your own in the project's settings to check them too.`}</Text>
         </SectionMessage>
       ) : null}
     </Stack>

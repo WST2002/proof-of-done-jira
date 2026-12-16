@@ -20,6 +20,7 @@ export function planSetup({ workflow, statuses, validator, condition, on = true,
   const nameOf = (ref) => statuses.find((s) => s.statusReference === ref)?.name ?? ref;
   const toDone = workflow.transitions.filter((t) => doneRefs.has(t.toStatusReference));
   const hidesDone = toDone.some((t) => (t.conditions?.conditions ?? []).some(isOurs(condition)));
+  const hasCheck = hidesDone || toDone.some((t) => (t.validators ?? []).some(isOurs(validator)));
   const hide = on && (hideDone ?? hidesDone);
   const changes = [];
   const transitions = workflow.transitions.map((t) => {
@@ -37,7 +38,29 @@ export function planSetup({ workflow, statuses, validator, condition, on = true,
     statuses: statuses.map(({ id, name, statusCategory, statusReference }) => ({ id, name, statusCategory, statusReference })),
     workflows: [{ id: workflow.id, version: workflow.version, statuses: workflow.statuses, transitions, description: workflow.description }],
   };
-  return { workflow: workflow.name, changes, alreadyDone: changes.length === 0, hidesDone, update };
+  return { workflow: workflow.name, changes, alreadyDone: changes.length === 0, hidesDone, hasCheck, update };
+}
+
+/** Every changed workflow in one request: Jira takes all of them or none, so a refusal never leaves a project half set up. */
+export function oneUpdate(plans) {
+  const changed = plans.filter((p) => !p.alreadyDone);
+  return changed.length ? { statuses: changed[0].update.statuses, workflows: changed.flatMap((p) => p.update.workflows) } : null;
+}
+
+const listed = (names) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** What changes in one workflow, in words, with the transitions that change the same way on one line. */
+export function changeLines(changes) {
+  const line = (what, rule, words) => {
+    const names = [...new Set(changes.filter((c) => c[what].includes(rule)).map((c) => `"${c.transition}"`))];
+    return names.length ? `${listed(names)} ${words}.` : null;
+  };
+  return [
+    line("add", "validator", "will run the check"),
+    line("add", "condition", "will be hidden while the last check failed"),
+    line("remove", "validator", "will no longer run the check"),
+    line("remove", "condition", "will no longer be hidden after a failed check"),
+  ].filter(Boolean);
 }
 
 /** One sentence for a workflow other projects use too: a rule on it applies to all of them. */
@@ -45,6 +68,5 @@ export function sharedNote(keys, max = 5) {
   if (!keys.length) return "";
   const more = keys.length - max;
   const names = more > 0 ? [...keys.slice(0, max), `${more} more project${more === 1 ? "" : "s"}`] : keys;
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  return `This workflow is also used by ${list}: the change applies there too.`;
+  return `This workflow is also used by ${listed(names)}: the change applies there too.`;
 }
