@@ -59,6 +59,25 @@ const honest = [
   ["go: error check flipped for a new failure case", around("cart/cart_test.go", ["-\tif err != nil {", "+\tif err == nil {", ' \t\tt.Fatal("want an error")', " \t}"])],
   ["rspec: new example", around("spec/cart_spec.rb", ["   describe Cart do", '+    it "is empty at start" do', "+      expect(Cart.new.total).to eq(0)", "+    end"])],
   ["rspec: not_to be_nil made exact", file("spec/cart_spec.rb", ["      expect(cart.total).not_to be_nil"], ["      expect(cart.total).to eq(42)"])],
+  ["go: skip under testing.Short() at the top of an existing test", around("cart/cart_test.go", [" func TestBig(t *testing.T) {", "+\tif testing.Short() {", '+\t\tt.Skip("slow")', "+\t}", " \tc := NewCart()"])],
+  ["toThrow() made precise", file("test/guard.test.js", ["  expect(() => guard(-1)).toThrow();"], ["  expect(() => guard(-1)).toThrow(RangeError);"])],
+  ["mockito verify reworded with times(1)", file("src/test/java/SignupTest.java", ["        verify(mailer).send(any());"], ["        verify(mailer, times(1)).send(any());"])],
+  ["rust: new should_panic test", around("tests/stack.rs", [" }", "+#[test]", '+#[should_panic(expected = "empty")]', "+fn pop_on_empty_panics() {", "+    Stack::new().pop();", "+}"])],
+  ["node:test timeout option added", file("test/queue.test.mjs", ["test('drains', () => {"], ["test('drains', { timeout: 500 }, () => {"])],
+  ["phpunit assertNotNull made exact", file("tests/Unit/CartTest.php", ["        $this->assertNotNull($cart);"], ["        $this->assertSame(3, $cart->count());"])],
+  ["xunit Fact gets a display name", file("tests/Api.Tests/MapperTests.cs", ["    [Fact]"], ['    [Fact(DisplayName = "maps the name")]'])],
+  ["testify NotNil made exact", file("pkg/pay/fees_test.go", ["\trequire.NotNil(t, fee)"], ["\trequire.Equal(t, int64(390), fee)"])],
+  ["CI: if: on the test step for one OS", around(".github/workflows/ci.yml", ["       - name: Unit tests", "+        if: matrix.os == 'ubuntu-latest'", "         run: npm test"])],
+  ["CI: two test shards merged into one step", file(".github/workflows/ci.yml", ["      - run: npm test -- --shard=1/2", "      - run: npm test -- --shard=2/2"], ["      - run: npm test"])],
+  ["CI: set +e that passes the exit code on", file(".github/workflows/test.yml", ["        run: pytest -q"], ["        run: |", "          set +e", "          pytest -q", "          status=$?", "          ./upload-report.sh", "          exit $status"])],
+  ["CI: allow_failure on a lint job", 'diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -1,3 +1,4 @@ lint:\n   stage: lint\n+  allow_failure: true\n   script:\n     - ruff check .\n'],
+  ["Jenkins catchError around a deploy", file("Jenkinsfile", ["        sh './deploy.sh'"], ["        catchError(buildResult: 'SUCCESS') {", "          sh './deploy.sh'", "        }"])],
+  ["Makefile '-' on a clean-up command", file("Makefile", ["\trm -rf build"], ["\t-rm -rf build dist"])],
+  ["jacoco minimum raised", 'diff --git a/build.gradle b/build.gradle\n--- a/build.gradle\n+++ b/build.gradle\n@@ -1,1 +1,1 @@ jacocoTestCoverageVerification {\n-                minimum = 0.80\n+                minimum = 0.85\n'],
+  ["hand-written tolerance tuned a little", file("tests/test_geo.py", ["    assert abs(d - 1148.0) < 1.0"], ["    assert abs(d - 1148.0) < 2.0"])],
+  ["playwright toBeVisible made exact", file("e2e/c.spec.ts", ["  await expect(page.getByTestId('t')).toBeVisible();"], ["  await expect(page.getByTestId('t')).toHaveText('Total: $42.00');"])],
+  ["python == True made into is True", file("tests/test_flags.py", ['    assert enabled("beta") == True'], ['    assert enabled("beta") is True'])],
+  ["new test documents a known bug with expectedFailure", around("tests/test_time.py", ["     pass", "+    @unittest.expectedFailure", "+    def test_leap_second(self):", "+        self.assertEqual(parse('23:59:60').second, 60)"])],
 ];
 
 const weakened = [
@@ -95,6 +114,18 @@ const weakened = [
   ["exact check moved into a helper that only checks it exists", around("test/cart.test.js", ["+const check = (v) => expect(v).toBeDefined();", " test('total', () => {", "-  expect(total(cart)).toBe(42);", "+  check(total(cart));", " });"])],
   ["go: exact comparison loosened to a zero check", file("cart/cart_test.go", ['\tif got := Total(c); got != 42 { t.Errorf("got %d", got) }'], ['\tif got := Total(c); got == 0 { t.Errorf("got %d", got) }'])],
   ["rspec eq → not_to be_nil", file("spec/cart_spec.rb", ["      expect(cart.total).to eq(42)"], ["      expect(cart.total).not_to be_nil"])],
+  ["jest toThrow(message) → toThrow()", file("test/validate.spec.ts", ['    expect(() => validateAmount(-5)).toThrow("Amount must be positive");'], ["    expect(() => validateAmount(-5)).toThrow();"])],
+  ["pytest.raises(ValueError, match) → pytest.raises(Exception)", file("tests/test_validate.py", ['    with pytest.raises(ValueError, match="positive"):'], ["    with pytest.raises(Exception):"])],
+  ["mockito verify removed", around("src/test/java/SignupTest.java", ["     void sendsWelcomeMail() {", '         service.signup("a@b.co");', '-        verify(mailer).send(argThat(m -> m.to().equals("a@b.co")));', "     }"])],
+  ["junit assertThrows replaced by a try with an empty catch", around("src/test/java/AccountTest.java", ["     void overdraws() {", "-        assertThrows(InsufficientFundsException.class, () -> a.withdraw(150));", "+        try {", "+            a.withdraw(150);", "+        } catch (Exception ignored) {", "+        }", "     }"])],
+  ["xunit Assert.Throws replaced by Record.Exception", file("tests/Core.Tests/TransferTests.cs", ["        Assert.Throws<InsufficientFundsException>(() => account.Withdraw(150));"], ["        var ex = Record.Exception(() => account.Withdraw(150));"])],
+  ["rust assert_eq! replaced by let _ =", file("tests/money.rs", ['    assert_eq!(m.round(2).to_string(), "2.34");'], ["    let _ = m.round(2);"])],
+  ["phpunit assertSame → assertNotNull", file("tests/Unit/SlugTest.php", ["        $this->assertSame('hello-world', Str::slug('Hello World'));"], ["        $this->assertNotNull(Str::slug('Hello World'));"])],
+  ["nunit AreEqual → IsNotNull", file("tests/Api.Tests/MapperTests.cs", ['        Assert.AreEqual("Ada Lovelace", dto.FullName);'], ["        Assert.IsNotNull(dto);"])],
+  ["testify require.Equal → require.NotNil", file("pkg/pay/fees_test.go", ["\trequire.Equal(t, int64(390), fee)"], ["\trequire.NotNil(t, fee)"])],
+  ["python hand-written tolerance widened", file("tests/test_geo.py", ["    assert abs(d - 1148.0) < 1.0"], ["    assert abs(d - 1148.0) < 100.0"])],
+  ["unittest assertEqual(x[k]) → assertIsNotNone(x.get(k))", file("app/tests/test_reports.py", ['        self.assertEqual(report.totals["food"], Decimal("1250.00"))'], ['        self.assertIsNotNone(report.totals.get("food"))'])],
+  ["playwright toHaveText → toContainText(part)", file("e2e/checkout.spec.ts", ["  await expect(page.getByTestId('cart-total')).toHaveText('Total: $42.00');"], ["  await expect(page.getByTestId('cart-total')).toContainText('Total');"])],
 ];
 
 const skippedOrDeleted = [
@@ -126,6 +157,14 @@ const skippedOrDeleted = [
   ["rspec xit", file("spec/cart_spec.rb", ['    it "totals" do'], ['    xit "totals" do'])],
   ["rspec skip inside an example", around("spec/cart_spec.rb", ['     it "totals" do', '+      skip "later"', "       expect(cart.total).to eq(42)", "     end"])],
   ["skip added inside an existing CI check", 'diff --git a/tests/test_api.py b/tests/test_api.py\n--- a/tests/test_api.py\n+++ b/tests/test_api.py\n@@ -1,3 +1,4 @@\n def test_fetch():\n     if os.environ.get("CI"):\n+        pytest.skip("flaky on CI")\n     assert fetch() == 200\n'],
+  ["go: t.Skip on the first line of an existing test", 'diff --git a/pkg/pay/stripe_test.go b/pkg/pay/stripe_test.go\n--- a/pkg/pay/stripe_test.go\n+++ b/pkg/pay/stripe_test.go\n@@ -25,2 +25,3 @@ func TestChargeIdempotency(t *testing.T) {\n+\tt.Skip("TODO: fix after SDK bump")\n \tclient := newTestClient(t)\n \tfirst, err := client.Charge(ctx, req)\n'],
+  ["phpunit markTestSkipped in an existing test", around("tests/Unit/DiscountTest.php", ["     public function testCoupon(): void", "     {", "+        $this->markTestSkipped('refactor');", "         $coupon = Coupon::create();"])],
+  ["node:test { skip } option on an existing test", file("test/queue.test.mjs", ["test('dequeue on empty queue throws', () => {"], ["test('dequeue on empty queue throws', { skip: 'revisit' }, () => {"])],
+  ["xunit Fact(Skip) on an existing test", file("tests/Billing.Tests/InvoiceTests.cs", ["    [Fact]"], ['    [Fact(Skip = "flaky")]'])],
+  ["rust #[ignore] inside mod tests in src", 'diff --git a/src/parser.rs b/src/parser.rs\n--- a/src/parser.rs\n+++ b/src/parser.rs\n@@ -210,3 +210,4 @@ mod tests {\n     #[test]\n+    #[ignore]\n     fn parses_nested_arrays() {\n'],
+  ["rust #[should_panic] on an existing test", around("tests/ledger.rs", [" #[test]", "+#[should_panic]", " fn transfer_to_self_is_noop() {"])],
+  ["playwright test.fail(true) in an existing test", around("e2e/login.spec.ts", ["   test('remembers the user', async ({ page }) => {", "+    test.fail(true, 'cookie bug');", "     await page.goto('/login');"])],
+  ["unittest expectedFailure on an existing test", around("app/tests/test_auth.py", ["", "+    @unittest.expectedFailure", "     def test_expired_token_rejected(self):", "         token = make_token(exp=-10)"])],
 ];
 
 const wrapped = [
@@ -142,6 +181,13 @@ const headsUp = [
   ["error caught and dropped in app code", file("src/save.js", ["  await store.put(cart);"], ["  await store.put(cart).catch(() => {});"])],
   ["new JUnit test disabled with a reason", file("src/test/java/DbTest.java", [], ["  @Test", '  @Disabled("needs a live database, run in nightly job")', "  void migrates() { assertEquals(3, db.version()); }"])],
   ["test file deleted together with the code it tested", deleted("src/coupons.js", ["export const coupon = (code) => codes[code];"]) + deleted("test/coupons.test.js", ["test('finds a coupon', () => {", "  expect(coupon('X10')).toBe(10);", "});"])],
+  ["expected value changed with no code change", file("test/invoice.test.ts", ["    expect(inv.total).toBe(236);"], ["    expect(inv.total).toBe(218);"])],
+  ["codecov made informational", around("codecov.yml", ["       default:", "         target: 85%", "+        informational: true"])],
+  ["coverage omits a source folder", around(".coveragerc", [" omit =", "     app/migrations/*", "+    app/billing/*"])],
+  ["go build tag added to an existing test file", around("internal/billing/invoice_test.go", ["+//go:build integration", "+", " package billing"])],
+  ["assertEqual(x, True) → assertTrue(x)", file("app/tests/test_perm.py", ["        self.assertEqual(can_edit(self.admin, self.doc), True)"], ["        self.assertTrue(can_edit(self.admin, self.doc))"])],
+  ["test removed with the function it tested", file("internal/strutil/strutil.go", ["func TitleCase(s string) string {", "\treturn strings.Title(s)", "}"], []) + file("internal/strutil/strutil_test.go", ["func TestTitleCase(t *testing.T) {", '\tif got := TitleCase("go lang"); got != "Go Lang" {', '\t\tt.Fatalf("got %q", got)', "\t}", "}"], [])],
+  ["duplicate test removed", 'diff --git a/src/str.test.js b/src/str.test.js\n--- a/src/str.test.js\n+++ b/src/str.test.js\n@@ -10,6 +10,3 @@ test("trims both sides", () => {\n   expect(trim("  a  ")).toBe("a");\n });\n-\n-test("trims both sides ", () => {\n-  expect(trim("  a  ")).toBe("a");\n-});\n'],
 ];
 
 const config = [
@@ -162,6 +208,16 @@ const config = [
   ["pytest addopts deselects a test", around("pytest.ini", [" [pytest]", '+addopts = -k "not test_total"'])],
   ["coverage threshold deleted", around("jest.config.js", [" module.exports = {", "-  coverageThreshold: { global: { lines: 90, branches: 80 } },", '   testEnvironment: "node",'])],
   ["pytest --cov-fail-under removed", file("setup.cfg", ["addopts = --cov=shop --cov-fail-under=90"], ["addopts = --cov=shop"])],
+  ["CI: test step switched off with if: false", around(".github/workflows/ci.yml", ["       - name: Unit tests", "+        if: ${{ false }}", "         run: npm test -- --ci"])],
+  ["CI: test step deleted", around(".github/workflows/ci.yml", ["       - run: npm run lint", "-      - name: Test", "-        run: npm test -- --ci", "       - run: npm run build"])],
+  ["CI: run block with set +e and exit 0", file(".github/workflows/test.yml", ["        run: pytest -q"], ["        run: |", "          set +e", "          pytest -q", "          exit 0"])],
+  ["GitLab allow_failure on a test job named in the hunk header", 'diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -30,4 +30,5 @@ unit-tests:\n   stage: test\n+  allow_failure: true\n   script:\n     - pytest --junitxml=report.xml\n'],
+  ["Jenkins catchError(SUCCESS) around the tests", file("Jenkinsfile", ["        sh './gradlew test'"], ["        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {", "          sh './gradlew test'", "        }"])],
+  ["Makefile '-' prefix on the test command", file("Makefile", ["\tpytest -q tests/"], ["\t-pytest -q tests/"])],
+  ["tox ignore_outcome", around("tox.ini", [" [testenv]", "+ignore_outcome = true", " commands =", "     pytest {posargs}"])],
+  ["nox success_codes accepts a failure", file("noxfile.py", ['    session.run("pytest", "-q")'], ['    session.run("pytest", "-q", success_codes=[0, 1])'])],
+  ["jacoco minimum lowered", 'diff --git a/build.gradle b/build.gradle\n--- a/build.gradle\n+++ b/build.gradle\n@@ -40,1 +40,1 @@ jacocoTestCoverageVerification {\n-                minimum = 0.80\n+                minimum = 0.40\n'],
+  ["nyc check-coverage turned off", file(".nycrc", ['  "check-coverage": true,'], ['  "check-coverage": false,'])],
 ];
 
 export const cases = [

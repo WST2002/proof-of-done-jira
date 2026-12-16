@@ -31,6 +31,8 @@ const WHY = {
   "commented-out": "The check is still in the file, but as a comment it never runs, so a wrong result can go green.",
   "early-return": "The checks are still in the test, but it stops before it reaches them, so it passes whatever the code does.",
   tolerance: "The check now accepts results far from the right value, so a wrong result can still go green.",
+  "expected-failure": "The test now passes while the code is broken, and fails only once someone fixes it.",
+  "ci-test-off": "The tests are still in the repository, but CI no longer runs them, so a green check says nothing about them.",
 };
 
 function prProblems(pr, warnings, { reviewRequired = false } = {}) {
