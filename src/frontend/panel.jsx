@@ -20,7 +20,7 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "tampering")) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
     const where = merged ? `in a new pull request with ${key} in its title (the old one is merged)` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: restore the checks below ${where}, using the patch under each one, then press Check again.` };
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put them right ${where} with the step or patch under each one, then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
@@ -45,7 +45,18 @@ function Evidence({ items, url }) {
                 <Code>{e.after}</Code>
               </Text>
             ) : null}
+            {e.removed?.map((x, j) => (
+              <Text key={j}>
+                Removed: <Code>{x}</Code>
+              </Text>
+            ))}
+            {e.more ? <Text>{`and ${e.more} more`}</Text> : null}
             {e.why ? <Text>{e.why}</Text> : null}
+            {e.step ? (
+              <Text>
+                <Strong>Next:</Strong> {e.step}
+              </Text>
+            ) : null}
             {e.restore ? (
               <Stack space="space.050">
                 <Text>

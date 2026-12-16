@@ -689,47 +689,7 @@ function narrowedRuns(path, hunk) {
 }
 
 // What each kind of finding does, in plain words; shared by Jira, the timeline and the Bitbucket merge check.
-export const DESCRIBE = {
-  "deleted-file": "deletes a test file",
-  "removed-tests": "removes tests",
-  "removed-assertions": "takes out exact checks and adds none back",
-  suppressed: "hides an error or warning",
-  "code-suppressed": "turns off a lint or type check that does not guard a test",
-  "removed-feature": "deletes a test file together with the code it tested",
-  skipped: "skips or focuses tests",
-  "always-passes": "adds an assertion that can never fail",
-  "mock-swap": "adds a mock to an existing test but no new check, so an old assertion may now be checking the mock",
-  guarded: "puts an existing check under a new if, so it can stop running",
-  weakened: "replaces an exact assertion with a weaker one",
-  threshold: "lowers a coverage threshold",
-  timeout: "more than doubles a test timeout",
-  retry: "retries a failing test until it passes",
-  swallowed: "drops an error without handling it",
-  "ci-cannot-fail": "makes the CI test run unable to fail",
-  excluded: "stops the test runner from running named tests",
-  "threshold-removed": "removes a coverage threshold",
-  "commented-out": "comments out an existing check",
-  "early-return": "returns from a test before its checks run",
-  tolerance: "widens how far a result may be from the expected value",
-  "skipped-new": "adds a new test that is turned off, with a reason",
-  "expected-failure": "marks an existing test as expected to fail",
-  "ci-test-off": "stops CI from running the tests",
-  "ci-can-fail": "lets a CI job that looks like the test job fail without turning CI red",
-  "expected-changed-only": "changes an expected value in a test while no code changed",
-  "coverage-report-only": "makes the coverage check report only, so it can no longer fail",
-  "coverage-omitted": "leaves a source folder out of coverage",
-  "build-tag": "puts a build tag on an existing test file, so its tests run only in builds with that tag",
-  "bool-loosened": "replaces a check for exactly true or false with one that accepts any truthy or falsy value",
-  "removed-feature-tests": "removes tests together with the code they tested",
-  "removed-duplicate": "removes a test that repeats one still in the file",
-  "tests-narrowed": "makes the test run cover fewer tests: fewer paths, only changed files, or a package filtered out",
-  "cases-removed": "takes cases out of a parametrized or table test while the test stays",
-  "subject-mocked": "mocks the code the test checks, so the test checks the mock",
-  "fewer-runs": "runs a property or repeated test far fewer times",
-  "fuzz-shortened": "gives a fuzz test far less time in CI",
-  "typecheck-removed": "removes the type check from CI with nothing in its place",
-  "matrix-narrowed": "runs CI on fewer versions or systems",
-};
+export { DESCRIBE } from "./words.js";
 // Worth a look, but sometimes deliberate (a best-effort save, browser storage in private mode): shown, never blocking.
 // A new mock with no new check is often honest too (a slow network call taken out), so it is shown, never blocking.
 // A lint or type check turned off where it guards no test does not touch a test, and a feature removed with its tests is usually
