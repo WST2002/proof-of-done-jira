@@ -94,7 +94,12 @@ function Setup({ refresh }) {
           <Text>Open the project's settings, then Workflow, select the transition into Done and add the Proof of Done rule there.</Text>
         </SectionMessage>
       ) : null}
-      {company && !off ? (
+      {company && !plans.length ? (
+        <SectionMessage appearance="warning" title="No workflow to add the check to">
+          <Text>Jira returned no workflow in use for this project that apps can add a rule to. Give the project's work types a workflow in its settings, then pick the project again.</Text>
+        </SectionMessage>
+      ) : null}
+      {company && plans.length && !off ? (
         <Checkbox isChecked={hideDone} isDisabled={busy} onChange={(e) => look(project, { hide: e.target.checked })} label="Also hide Done while the last check failed (stricter, but Jira then shows no reason on the board: people must open the work item's Proof of Done section)" />
       ) : null}
       {company && changing.length ? (
