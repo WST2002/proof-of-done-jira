@@ -1,6 +1,6 @@
 // Work item panel: the same check the Done transition runs, shown before anyone tries to move the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield, useProductContext } from "@forge/react";
+import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
 import { invoke } from "@forge/bridge";
 import { applyCommand } from "../lib/apply.js";
 
@@ -50,7 +50,7 @@ function Evidence({ items, url }) {
               <Stack space="space.050">
                 <Text>
                   <Strong>Restore this check:</Strong>{" "}
-                  {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a terminal at the repository root.
+                  {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
                 <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
                 <Text>If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check.</Text>
@@ -134,7 +134,7 @@ function Override({ onDone }) {
   return (
     <Stack space="space.075">
       <Text>Why is this work done anyway? The reason is posted on the work item with your name and listed on the project's Proof of Done dashboard. The work item can then move to Done; a new commit on the pull request ends the override.</Text>
-      <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: rounding change approved by finance, see FIN-12" />
+      <TextArea value={reason} onChange={(e) => setReason(e.target.value)} minimumRows={2} placeholder="For example: rounding change approved by finance, see FIN-12" />
       <Inline space="space.100" shouldWrap>
         <Button appearance="warning" onClick={send} isDisabled={busy}>
           {busy ? "Saving…" : "Override with this reason"}
@@ -261,7 +261,7 @@ function Panel() {
             </Inline>
             <Timeline number={pr.number} />
             <Inline space="space.075" shouldWrap>
-              {pr.checks.length ? pr.checks.map((c, i) => <Lozenge key={i} appearance={CHECK_STATE(c)}>{`CI ${c.name}: ${c.conclusion ?? c.status}`}</Lozenge>) : <Lozenge appearance="removed">no CI checks</Lozenge>}
+              {pr.checks.length ? pr.checks.map((c, i) => <Lozenge key={i} appearance={CHECK_STATE(c)}>{`check ${c.name}: ${c.conclusion ?? c.status}`}</Lozenge>) : <Lozenge appearance="removed">no CI checks</Lozenge>}
             </Inline>
           </Stack>
         </Box>
@@ -277,7 +277,7 @@ function Panel() {
           {result.repo ? ` · ${result.repo}` : ""}
         </Text>
       </Inline>
-      {rechecked && !busy ? <Text>{rechecked}</Text> : null}
+      {rechecked && !busy ? <Text><Strong>{rechecked}</Strong></Text> : null}
     </Stack>
   );
 }

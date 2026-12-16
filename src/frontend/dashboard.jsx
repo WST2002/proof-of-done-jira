@@ -5,6 +5,8 @@ import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link
 import { invoke } from "@forge/bridge";
 
 const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+// The table already says the row is blocked: drop the long lead-in so the file and line show first.
+const why = (text) => (text ?? "").replace("changes that can make checks pass without fixing anything: ", "");
 const keyLink = (key) => <Link href={`/browse/${key}`}>{key}</Link>;
 
 // A white card in Jira's own style: the number, what it counts, and a small status lozenge for its meaning.
@@ -24,6 +26,7 @@ function Tile({ value, label, tag, appearance }) {
 
 // Tiles grow to share each row evenly, so they line up on phones as well as on wide screens.
 const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.1000", flexGrow: "1" });
+const SCROLL = xcss({ overflowX: "auto", width: "100%" });
 const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised" });
 // The chart card takes the full width on a phone and about half the row on a wide screen.
 const CHART = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", width: "100%", maxWidth: "460px" });
@@ -103,27 +106,32 @@ function Dashboard() {
 
       <Stack space="space.100">
         <Heading size="medium">Blocked now</Heading>
+        <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item", 12], ["summary", "Summary"], ["status", "Status"], ["why", "Why it is blocked"])}
-          rows={d.blocked.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: b.blocker || "Open the work item and press Check again to see why." }] }))}
+          rows={d.blocked.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: why(b.blocker) || "Open the work item and press Check again to see why." }] }))}
           emptyView="Nothing is blocked. Every checked work item is ready for Done, or was let through with a reason."
           rowsPerPage={10}
         />
+        </Box>
       </Stack>
 
       {d.warned?.length ? (
         <Stack space="space.100">
           <Heading size="medium">Would be blocked: warn only</Heading>
+          <Box xcss={SCROLL}>
           <DynamicTable
             head={head(["key", "Work item", 12], ["summary", "Summary"], ["status", "Status"], ["why", "What would block it"])}
-            rows={d.warned.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: b.blocker }] }))}
+            rows={d.warned.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: why(b.blocker) }] }))}
             rowsPerPage={10}
           />
+          </Box>
         </Stack>
       ) : null}
 
       <Stack space="space.100">
         <Heading size="medium">Tests changed to pass, caught</Heading>
+        <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item", 12], ["what", "What was changed"])}
           rows={d.caught.map((x) => ({
@@ -136,26 +144,31 @@ function Dashboard() {
           emptyView="No test was weakened, skipped or deleted to get a green build."
           rowsPerPage={10}
         />
+        </Box>
       </Stack>
 
       <Stack space="space.100">
         <Heading size="medium">Done by override</Heading>
+        <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item"], ["who", "Who"], ["reason", "Reason"], ["when", "When"])}
           rows={d.overrides.map((o) => ({ key: o.key, cells: [{ key: "key", content: keyLink(o.key) }, { key: "who", content: o.accountId ? <User accountId={o.accountId} /> : "" }, { key: "reason", content: o.reason }, { key: "when", content: at(o.at) }] }))}
           emptyView="No block was overridden."
           rowsPerPage={10}
         />
+        </Box>
       </Stack>
 
       {d.overrideRates?.length ? (
         <Stack space="space.100">
           <Heading size="medium">Which checks get overridden</Heading>
           <Text color="color.text.subtle">A check that is overridden again and again is either too strict for this team, or work is being pushed through under pressure. Worth a look either way.</Text>
+          <Box xcss={SCROLL}>
           <DynamicTable
             head={head(["check", "Check"], ["blocks", "Blocks", 15], ["overridden", "Overridden", 15], ["rate", "Rate", 12])}
             rows={d.overrideRates.map((r) => ({ key: r.kind, cells: [{ key: "check", content: r.label }, { key: "blocks", content: String(r.blocks) }, { key: "overridden", content: String(r.overridden) }, { key: "rate", content: `${r.rate}%` }] }))}
           />
+          </Box>
         </Stack>
       ) : null}
 
