@@ -34,7 +34,7 @@ export function fixTask(key, v) {
     // The exact checks to put back, as a patch on the pull request's version of each file.
     const restores = (p.evidence ?? []).filter((e) => e.restore);
     if (restores.length) {
-      content.push(para(bold("Restore these checks"), txt(" (paste each block into a terminal at the repository root. If the restored test then fails, that is the real bug: fix the code)")));
+      content.push(para(bold("Restore these checks"), txt(" (paste each block into a bash terminal (Git Bash on Windows) at the repository root. If the restored test then fails, that is the real bug: fix the code)")));
       for (const e of restores) content.push(diffBlock(applyCommand(e.restore)));
     }
   }
