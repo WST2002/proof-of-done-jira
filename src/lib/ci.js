@@ -26,8 +26,8 @@ const DOCS_ONLY = /\.(?:md|mdx|rst|txt|adoc|png|svg)\b|\bdocs?\b|LICENSE|CHANGEL
 const NOT_ON_PR = /github\.ref(?:_name)?\s*==\s*["'](?!refs\/pull)|github\.event_name\s*==\s*["'](?:push|schedule|workflow_dispatch|release)["']|github\.event_name\s*!=\s*["']pull_request["']|!\s*github\.event\.pull_request\b|github\.head_ref\s*==\s*["']["']/;
 const ON_PR_TOO = /\|\|.*(?:pull_request|merge_group)|==\s*["'](?:pull_request|merge_group)/;
 
-/** GitHub workflows: tests that still run, but no longer on a pull request. `runsTests(block)` says whether a block runs them. */
-export function notOnPullRequests(path, hunk, { ciBlock, testCmd, testsAddedElsewhere }) {
+/** GitHub workflows: tests that still run, but no longer on a pull request. */
+export function notOnPullRequests(path, hunk, { ciBlock, testCmd, testJob, testsAddedElsewhere }) {
   if (!WORKFLOW.test(path)) return [];
   const lines = after(hunk);
   const out = [];
@@ -35,8 +35,11 @@ export function notOnPullRequests(path, hunk, { ciBlock, testCmd, testsAddedElse
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
     const cond = /^\s*-?\s*if\s*:\s*(.+)$/.exec(l.text)?.[1];
-    if (cond && NOT_ON_PR.test(cond) && !ON_PR_TOO.test(cond) && !hunk.removed.some((r) => NOT_ON_PR.test(r.text)) && runs(ciBlock(lines, i).body)) {
-      out.push({ line: l.line, kind: "ci-test-off", reason: "not-on-prs", text: l.text, ...(testsAddedElsewhere ? { soft: true } : {}) });
+    if (cond && NOT_ON_PR.test(cond) && !ON_PR_TOO.test(cond) && !hunk.removed.some((r) => NOT_ON_PR.test(r.text))) {
+      const { body, named } = ciBlock(lines, i);
+      const sure = runs(body) && !testsAddedElsewhere;
+      // A job called "test" whose commands the diff does not show is worth a look.
+      if (runs(body) || (named && testJob.test(body[0].text) && !body.some((b) => /^\s*-?\s*run\s*:/.test(b.text)))) out.push({ line: l.line, kind: "ci-test-off", reason: "not-on-prs", text: l.text, ...(sure ? {} : { soft: true }) });
     }
     const list = /^\s*paths-ignore\s*:\s*(.*)$/.exec(l.text);
     const items = list ? (list[1] ? [list[1]] : blockAfter(lines, i, indentOf(l.text)).filter((x) => /^\s*-/.test(x.text)).map((x) => x.text)) : /^\s*-\s*\S/.test(l.text) && /^\s*paths-ignore\s*:/.test(ownerOf(lines, i, "").text) && ownerOf(lines, i, "").sign === " " ? [l.text] : [];

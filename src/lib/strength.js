@@ -268,7 +268,7 @@ export function weakerChecks(path, hunk) {
       const same = bare(n.check.expected) !== "" && bare(n.check.expected) === bare(o.check.expected);
       // Playwright's toContainText with the whole text ignores no more than space around it.
       if (same && /\.toContainText\(/.test(n.text)) continue;
-      report(n, o, n.check.level === PART && (parts > 1 || same) ? { soft: true } : {});
+      report(n, o, n.check.level === PART && (parts > 1 || same) ? { reason: "partial", soft: true } : n.check.level === PART ? { reason: "partial" } : {});
     } else if (was.length === 1 && now.length === 1 && values.length === 1 && values[0].check.level === EXACT && n.check.level === EXISTS) report(n, values[0], { reason: "other-subject", soft: true });
   }
   return out;

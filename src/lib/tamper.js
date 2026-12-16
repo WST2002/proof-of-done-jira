@@ -381,7 +381,7 @@ const TEST_CMD = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|\bnpx\s+(?:jest|vi
 const NEUTRALIZE = /\|\|\s*(?:true\b|:|exit\s+0\b|echo\b)|;\s*(?:exit\s+0|true)\b/;
 // continue-on-error: true, or an expression (${{ github.event_name == 'pull_request' }}) unless it is a constant false. A matrix entry
 // or an input may be allowed to fail on purpose (an unreleased version), so that is shown, not blocked.
-const CAN_FAIL_OFF = /^\s*-?\s*(?:continue-on-error|allow_failure)\s*:\s*(?:["']?true["']?|\$\{\{\s*(?!false\s*\}\}).*\}\})\s*$/;
+const CAN_FAIL_OFF = /^\s*-?\s*(?:continue-on-error|allow_failure)\s*:\s*(?:["']?true["']?|\$\{\{(?!\s*false\s*\}\}).*\}\})\s*$/;
 const CHOSEN_TO_FAIL = /\b(?:matrix|inputs|vars|env)\./;
 // An npm script: "test": "jest" or "test:unit": "vitest run".
 const TEST_SCRIPT = /^\s*"(test(?::[\w-]+)?)"\s*:\s*"((?:\\.|[^"\\])*)"/;
@@ -1453,7 +1453,7 @@ export function findTampering(diff, ignore = () => false) {
       for (const t of taggedOut(file.path, hunk, tagsOut)) push("excluded", t.line, t.text);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const n of narrowedRuns(file.path, hunk)) push("tests-narrowed", n.line, n.text, n.before);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const c of [...ciCannotFail(file.path, hunk), ...pipedTests(file.path, hunk, TEST_CMD)]) push(c.kind ?? "ci-cannot-fail", c.line, c.text, c.before, c);
-      if (CI_FILE.test(file.path)) for (const c of [...ciTestOff(hunk), ...notOnPullRequests(file.path, hunk, { ciBlock, testCmd: TEST_CMD, testsAddedElsewhere })]) push("ci-test-off", c.line, c.text, undefined, c);
+      if (CI_FILE.test(file.path)) for (const c of [...ciTestOff(hunk), ...notOnPullRequests(file.path, hunk, { ciBlock, testCmd: TEST_CMD, testJob: TEST_JOB, testsAddedElsewhere })]) push("ci-test-off", c.line, c.text, undefined, c);
       if (CI_FILE.test(file.path)) for (const m of narrowedMatrix(hunk)) push("matrix-narrowed", m.line, m.text, m.before);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path) || TEST_CONFIG.test(file.path) || /(^|\/)conftest\.py$/.test(file.path))
         for (const e of excludedTests(file.path, hunk, runElsewhere, folderRunElsewhere)) push("excluded", e.line, e.text, e.before);
@@ -1470,7 +1470,9 @@ export function findTampering(diff, ignore = () => false) {
         freshRows += rows.fresh;
         // A check commented out is already reported with its line; one still made after an if/else was folded is not lost.
         const lost = removed.filter((r) => strong(r.text) && !isComment(file.path, r.text) && !keptInBranch(hunk, r.text));
-        goneChecks.push(...lost.slice(commented).map((r) => ({ text: r.text, feature: usesGone(r.text, goneNames), setup: goSetup(hunk, r) })));
+        // One that became a log line or a weaker check is reported with that line.
+        const told = new Set(findings.filter((f) => f.file === file.path && f.before).map((f) => f.before));
+        goneChecks.push(...lost.filter((r) => !told.has(short(r.text))).slice(commented).map((r) => ({ text: r.text, feature: usesGone(r.text, goneNames), setup: goSetup(hunk, r) })));
         // expect.assertions(n) counts checks, it checks no value: it does not replace an exact check taken out.
         addedChecks += added.filter((a) => P.check.test(withoutStrings(a.text)) && !isComment(file.path, a.text) && !ASSERTION_COUNT.test(a.text)).length;
       }
