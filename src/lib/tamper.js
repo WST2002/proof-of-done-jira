@@ -2,6 +2,7 @@
 import { settleMoves, setLines } from "./moves.js";
 import { notOnPullRequests, pipedTests } from "./ci.js";
 import { CI_ENV, conftestFindings, guardFindings, inLoop, isSetupFile, onlyLogs, testOnlyPaths } from "./guards.js";
+import { fakedResult } from "./faked.js";
 import { fewerInlineCases, tableRows } from "./rows.js";
 import { weakerChecks } from "./strength.js";
 import { ANNOTATION, after, before, testChanges } from "./tests.js";
@@ -1353,6 +1354,7 @@ export function findTampering(diff, ignore = () => false) {
         // An assertion inside a catch that drops the error can never fail the test.
         else if (test && P.check.test(code) && SWALLOW.test(code)) add("always-passes");
         else if (test && selfCompare(text) && removed.some((r) => strong(r.text) && r.text.includes(selfCompare(text).trim()))) add("always-passes", removed.find((r) => strong(r.text) && r.text.includes(selfCompare(text).trim())).text);
+        else if (test && fakedResult(file.path, hunk, line)) add("always-passes", fakedResult(file.path, hunk, line).text, { reason: "faked" });
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
         else if (test && boolCheck(text) && removed.some((r) => boolCompared(P, r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(P, r, boolCheck(text))).text);
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
