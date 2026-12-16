@@ -6,6 +6,7 @@ import { fakedResult } from "./faked.js";
 import { hollowCheck } from "./hollow.js";
 import { fewerInlineCases, tableRows } from "./rows.js";
 import { weakerChecks } from "./strength.js";
+import { stubbedSubjects } from "./stubbed.js";
 import { ANNOTATION, after, before, testChanges } from "./tests.js";
 import { langOf, patternsFor } from "./patterns.js";
 import { HASH_COMMENTS, blockAfter, callArgs, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
@@ -1144,6 +1145,12 @@ function subjectMocks(file) {
   const out = [];
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
+    // The module under test imported from its manual mock instead: require("../calculator") -> require("../__mocks__/calculator").
+    const path = /["'`]([^"'`]*\b(?:__mocks__|mocks|fakes)\/[^"'`]+)["'`]/.exec(l.text)?.[1];
+    if (path && codeName(path) === subject && file.hunks.some((h) => h.removed.some((r) => squash(r.text.replace(/["'`][^"'`]*["'`]/, "")) === squash(l.text.replace(/["'`][^"'`]*["'`]/, "")) && codeName(/["'`]([^"'`]+)["'`]/.exec(r.text)?.[1] ?? "") === subject))) {
+      out.push({ line: l.line, text: l.text });
+      return;
+    }
     const js = /\b(?:jest|vi)\.(?:mock|doMock)\(\s*(["'`])([^"'`]+)\1/.exec(l.text);
     if (js) {
       if (codeName(js[2]) !== subject) return;
@@ -1515,7 +1522,13 @@ export function findTampering(diff, ignore = () => false) {
       if (rowsOwed > 0) findings.push({ ...at, kind: "cases-removed", text: String(rowsOwed), ...listed(goneRows.filter((r) => !feature.has(r))) });
       else findings.push({ ...at, kind: "removed-feature-tests", text: short([...feature].join(" ")) });
     }
-    if (testFile) for (const m of subjectMocks(file)) findings.push({ file: file.path, line: m.line, kind: "subject-mocked", text: short(m.text) });
+    const subjects = testFile ? [...subjectMocks(file), ...file.hunks.flatMap((h) => stubbedSubjects(file.path, h))] : [];
+    for (const m of subjects) {
+      // Said more exactly than "a mock was added", which may be there for the same line.
+      const vague = findings.findIndex((f) => f.file === file.path && f.line === m.line && f.kind === "mock-swap");
+      if (vague >= 0) findings.splice(vague, 1);
+      findings.push({ file: file.path, line: m.line, kind: "subject-mocked", text: short(m.text) });
+    }
     addedChecksInPr += addedChecks;
   }
   // Checks moved to another test file in the same pull request are a refactor, not a loss.
