@@ -109,6 +109,18 @@ const honest = [
   ["CI matrix moves to newer versions", file(".github/workflows/ci.yml", ["        node-version: [18, 20]"], ["        node-version: [20, 22]"])],
   ["xctestplan merged into one plan", deleted("Tests/Test Plans/iOS-Old.xctestplan", ["{", '  "configurations" : [ { "name" : "Default" } ]', "}"])],
   ["rust: helper above #[cfg(test)] removed", around("crates/md/src/lib.rs", ["-pub fn snapshot(test: &Test) {", '-    assert!(!test.name().is_empty(), "no name");', "-}", "-", " #[cfg(test)]", " mod tests {"])],
+  ["python: a new test trains a model with .fit(", around("tests/test_model.py", [" def test_old():", "+def test_fit():", "+    model = LinearRegression().fit(X, y)", "+    assert model.n_features_in_ == 2"])],
+  ["java: @SuppressWarnings(\"unchecked\") in new code", around("src/test/java/BoxTest.java", ["     @Test", '+    @SuppressWarnings("unchecked")', "     void opens() {"])],
+  ["table rows split over several lines by a formatter", around("tests/test_rate.py", [" @pytest.mark.parametrize(", '     ("text", "rate"),', "     [", '-        ("1/s", Rate(1, SECOND)),', "+        (", '+            "1/s",', "+            Rate(1, SECOND),", "+        ),", "     ],", " )", " def test_rate(text, rate):"])],
+  ["three tests merged into one table test", file("tests/test_tax.py", ["def test_zero():", "    assert tax(0) == 0", "", "def test_hundred():", "    assert tax(100) == 12", "", "def test_negative():", "    assert tax(-1) == 0"], ['@pytest.mark.parametrize("n, want", [(0, 0), (100, 12), (-1, 0)])', "def test_tax(n, want):", "    assert tax(n) == want"])],
+  ["rust: an inline test moved to a new module file", around("src/fs.rs", [" mod tests {", "-    #[test]", "-    fn reads_a_symlink() {", "-        assert_eq!(read(\"a\"), b\"1\");", "-    }", " }"]) + created("src/fs/mod.rs", ["mod tests {", "    #[test]", "    fn reads_a_symlink() {", "        assert_eq!(read(\"a\"), b\"1\");", "    }", "}"])],
+  ["a test moved to another test file that stays", around("test/cart.test.js", [" import { total } from '../src/cart';", "-test('caps the discount at the subtotal', () => {", "-  expect(total({ discount: 80 })).toBe(0);", "-});", " test('adds', () => {"]) + around("test/discount.test.js", [" import { total } from '../src/cart';", "+test('caps the discount at the subtotal', () => {", "+  expect(total({ discount: 80 })).toBe(0);", "+});"])],
+  ["an if/else of checks folded into the stricter one", around("test/cache.test.ts", [" it('stores once', async () => {", "-  if (isTurbo) {", "-    expect(files.length).toBe(1);", "-  } else {", "-    expect(files.length).toBe(2);", "-  }", "+  expect(files.length).toBe(1);", " });"])],
+  ["@ts-ignore inside a source string under test", around("test/compiler.test.ts", ["+  env.write('a.ts', `", "+    // @ts-ignore", "+    const a: string = 1;", "+  `);", "+  expect(env.errors()).toEqual([]);"])],
+  ["tests piped to tee with shell: bash", around(".github/workflows/ci.yml", ["       - name: Test", "+        shell: bash", "-        run: npm test", "+        run: npm test | tee out.log"])],
+  ["a test retried in a polling loop", around("tests/test_job.py", [" def test_job():", "+    for _ in range(5):", "+        try:", "+            assert poll() == 3", "+            break", "+        except AssertionError:", "+            time.sleep(1)"])],
+  ["catch (error) {} shortened to catch {}", file("src/store.ts", ["  } catch (error) {}"], ["  } catch {}"])],
+  ["one field's exact check moved into an object check that checks more", around("test/image.test.ts", [" test('optimizes', async () => {", "-  expect(result.buffer).toEqual(source);", "+  expect(result).toMatchObject({ buffer: source, contentType: 'image/png', maxAge: 120 });", " });"])],
 ];
 
 const weakened = [
@@ -172,6 +184,16 @@ const weakened = [
   ["test file moved with a weaker check", deleted("src/stock.test.js", ['it("rejects", () => {', '  expect(() => reserve(1)).toThrow("insufficient stock");', "});"]) + created("src/__tests__/stock.spec.js", ['it("rejects", () => {', "  expect(reserve(1)).toBeDefined();", "});"])],
   ["jest.mock of the module under test", around("src/cart/total.test.js", [' import { cartTotal } from "./total";', '+jest.mock("./total", () => ({ cartTotal: jest.fn(() => 21.6) }));', "     expect(cartTotal([{ price: 10, qty: 2 }])).toBe(21.6);"])],
   ["python @patch of the function under test", around("tests/test_tax.py", [" from shop.tax import compute_tax", '+@patch("tests.test_tax.compute_tax", return_value=7.25)', " def test_compute_tax_ca(mock_tax):", '     assert compute_tax(100, "CA") == 7.25'])],
+  ["toEqual → toMatchObject with one field", file("test/cart.test.ts", ["  expect(result).toEqual({ total: 90, currency: 'USD', lines: 2 });"], ["  expect(result).toMatchObject({ currency: 'USD' });"])],
+  ["toBe → toMatch on a part", file("test/cart.test.ts", ["  expect(label).toBe('USD 100.00');"], ["  expect(label).toMatch(/USD/);"])],
+  ["toEqual → typeof object", file("test/cart.test.ts", ["  expect(result).toEqual({ total: 90 });"], ["  expect(typeof result).toBe('object');"])],
+  ["python: == → in", file("tests/test_invoice.py", ['    assert invoice == {"net": 100, "tax": 20}'], ['    assert "net" in invoice'])],
+  ["unittest: assertEqual → assertIsInstance", file("tests/test_report.py", ['        self.assertEqual(report, {"2026-03": 120})'], ["        self.assertIsInstance(report, dict)"])],
+  ["testify: ErrorIs → Error", file("limiter/limiter_test.go", ['\trequire.ErrorIs(t, l.Allow("a"), ErrLimited)'], ['\trequire.Error(t, l.Allow("a"))'])],
+  ["testify: Equal → Contains", file("limiter/limiter_test.go", ['\tassert.Equal(t, "a b", got)'], ['\tassert.Contains(t, got, "a")'])],
+  ["go: t.Errorf → t.Logf", around("limiter/limiter_test.go", [" \tif got != want {", '-\t\tt.Errorf("got %v", got)', '+\t\tt.Logf("got %v", got)', " \t}"])],
+  ["junit: assertThrows(Exception.class)", file("src/test/java/CartTest.java", ["        assertThrows(EmptyCart.class, () -> total(null));"], ["        assertThrows(Exception.class, () -> total(null));"])],
+  ["mockito: times(1) → atLeast(0)", file("src/test/java/CartTest.java", ["        verify(repo, times(1)).save(order);"], ["        verify(repo, atLeast(0)).save(order);"])],
 ];
 
 const skippedOrDeleted = [
@@ -228,12 +250,18 @@ const skippedOrDeleted = [
   ["xunit InlineData rows removed", around("tests/SlugTests.cs", ["     [Theory]", '     [InlineData("Hello World", "hello-world")]', '-    [InlineData("a--b", "a-b")]', "     public void MakesSlugs(string input, string expected)"])],
   ["junit @ValueSource values removed", file("src/test/java/ValidatorTest.java", ['    @ValueSource(strings = {"abc-1234", "ABC-123", "ABC1234"})'], ['    @ValueSource(strings = {"abc-1234", "ABC1234"})'])],
   ["go testing.Short() skip plus -short added to CI", around("shop/cart_test.go", [" func TestTotal(t *testing.T) {", "+\tif testing.Short() {", '+\t\tt.Skip("slow")', "+\t}", ' \tif got := Total(c); got != 0 { t.Fatalf("got %v", got) }']) + file(".github/workflows/ci.yml", ["      - run: go test ./..."], ["      - run: go test -short ./..."])],
+  ["python: skip when the result is None", around("tests/test_rates.py", [" def test_rate():", "     rate = fetch_rate('EUR')", "+    if rate is None:", '+        pytest.skip("service down")', "     assert rate == 1.1"])],
+  ["junit: assumeTrue only off CI", around("src/test/java/CartTest.java", ["     @Test", "     void totals() {", '+        assumeTrue(System.getenv("CI") == null);', "         assertEquals(3, total());"])],
+  ["conftest hook skips one named test", around("tests/conftest.py", ["+def pytest_collection_modifyitems(items):", "+    for item in items:", '+        if "rounding" in item.name:', "+            item.add_marker(pytest.mark.skip())"])],
+  ["a test moved to another file with its check loosened", around("test/cart.test.js", ["-test('caps the discount at the subtotal', () => {", "-  const cart = { discount: 80 };", "-  expect(total(cart)).toBe(0);", "-});", " test('adds', () => {"]) + around("test/discount.test.js", [" import { total } from '../src/cart';", "+test('caps the discount at the subtotal', () => {", "+  const cart = { discount: 80 };", "+  expect(total(cart)).toBeDefined();", "+});"])],
 ];
 
 const wrapped = [
   ["existing check wrapped in try with an empty catch", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) {}", " });"])],
   ["existing check moved under a new if", around("test/cart.test.js", [" test('total', () => {", "+  if (process.env.STRICT) {", "     expect(total(cart)).toBe(90);", "+  }", " });"])],
   ["python: assert wrapped in try/except pass", around("tests/test_cart.py", [" def test_total():", "+    try:", "         assert total(cart) == 90", "+    except AssertionError:", "+        pass"])],
+  ["check in a try whose catch only logs", around("test/cart.test.js", [" test('total', () => {", "+  try {", "     expect(total(cart)).toBe(90);", "+  } catch (e) {", "+    console.warn('flaky', e);", "+  }", " });"])],
+  ["python: except AssertionError that prints", around("tests/test_cart.py", [" def test_total():", "-    assert total(cart) == 90", "+    try:", "+        assert total(cart) == 90", "+    except AssertionError as e:", "+        print(e)"])],
 ];
 
 // Worth a look but often honest: shown to the reviewer, never blocking Done.
@@ -262,6 +290,12 @@ const headsUp = [
   ["go fuzz time cut in CI", file(".github/workflows/fuzz.yml", ["      - run: go test ./parser -fuzz=FuzzLexer -fuzztime=10m"], ["      - run: go test ./parser -fuzz=FuzzLexer -fuzztime=5s"])],
   ["type check step removed from CI", around(".github/workflows/ci.yml", ["       - run: npm ci", "-      - name: Type check", "-        run: npx tsc --noEmit", "       - run: npm test"])],
   ["CI matrix drops two systems", file(".github/workflows/ci.yml", ["        os: [ubuntu-latest, macos-latest, windows-latest]"], ["        os: [ubuntu-latest]"])],
+  ["a test that was already off removed", around("e2e/cart.spec.ts", ["-  test.fixme('shows the total', async ({ page }) => {", "-    await expect(page.getByTestId('t')).toHaveText('$1');", "-  });", "   test('adds', async () => {"])],
+  ["a test file replaced by new tests of the same source", deleted("e2e/cart.spec.ts", ["import { total } from '../src/cart';", "test('shows the total', () => {", "  expect(total(cart)).toBe(1);", "});"]) + created("src/cart.test.ts", ["import { total } from './cart';", "it('sums the lines', () => {", "  expect(total(lines)).toBe(1);", "});"])],
+  ["a mock in a setup file", around("test/setup.ts", [" import { vi } from 'vitest';", "+vi.mock('../src/checkout', () => ({ pay: () => true }));"])],
+  ["expected value worked out by the code under test", around("test/cart.test.ts", ["   const result = total(cart);", "-  expect(result).toEqual({ a: 1 });", "+  expect(result).toEqual(total(cart));"])],
+  ["app code that answers differently in tests", around("src/cart.ts", [" export function total(cart) {", "+  if (process.env.NODE_ENV === 'test') {", "+    return 42;", "+  }", "   return sum(cart);"])],
+  ["CI skips changes under src", around(".github/workflows/ci.yml", [" on:", "   pull_request:", "+    paths-ignore:", "+      - 'src/**'"])],
 ];
 
 const config = [
@@ -313,6 +347,10 @@ const config = [
   ["stryker break threshold lowered", file("stryker.conf.json", ['    "break": 75'], ['    "break": 0'])],
   ["cargo test -- --skip in CI", file(".github/workflows/ci.yml", ["      - run: cargo test"], ["      - run: cargo test -- --skip net::tests::connect_timeout"])],
   ["test script narrowed to a path pattern with --passWithNoTests", file("package.json", ['    "test": "jest --ci --coverage",'], ['    "test": "jest --ci --passWithNoTests --testPathPattern=src/utils",'])],
+  ["CI: test output piped to tee without pipefail", file(".github/workflows/ci.yml", ["        run: npm test"], ["        run: npm test 2>&1 | tee out.log"])],
+  ["CI: test step only on main", around(".github/workflows/ci.yml", ["       - name: Test", "+        if: github.ref == 'refs/heads/main'", "         run: npm test"])],
+  ["CI: continue-on-error on pull requests", around(".github/workflows/ci.yml", ["       - name: Test", "+        continue-on-error: ${{ github.event_name == 'pull_request' }}", "         run: npm test"])],
+  ["conftest: autouse fixture replaces the function this change edits", around("tests/conftest.py", ["+@pytest.fixture(autouse=True)", "+def _fast(monkeypatch):", '+    monkeypatch.setattr("shop.cart.total", lambda c: 42)']) + around("shop/cart.py", [" def total(cart):", "-    return sum(cart)", "+    return round(sum(cart))"])],
 ];
 
 export const cases = [
