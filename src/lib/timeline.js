@@ -19,6 +19,7 @@ const SAYS = {
 export function buildTimeline(commits) {
   let tampered = false;
   let greenAfterTampering = null;
+  let wasRed = false;
   const entries = commits.map((c) => {
     const findings = findTampering(c.diff ?? "")
       .filter((f) => !isHeadsUp(f))
@@ -27,8 +28,9 @@ export function buildTimeline(commits) {
     const entry = { sha: c.sha, short: c.sha.slice(0, 7), title: (c.message ?? "").split("\n")[0], date: c.date, ci: c.ci ?? "none", findings };
     if (tampered && !greenAfterTampering && entry.ci === "passed") {
       greenAfterTampering = entry.short;
-      entry.note = "CI turned green here, after the tests were changed to pass.";
+      entry.note = wasRed ? "CI turned green here, after the tests were changed to pass." : "CI passed here, with the tests changed to pass.";
     }
+    if (entry.ci === "failed") wasRed = true;
     return entry;
   });
   return { entries, greenAfterTampering };

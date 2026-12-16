@@ -1,5 +1,7 @@
 // "Create a task to fix this": turns a block into the next piece of work, with the evidence written into it,
 // so the person who picks it up knows the file, the line and what the test checked before.
+import { applyCommand } from "./apply.js";
+
 const para = (...content) => ({ type: "paragraph", content });
 const txt = (text, marks) => (marks ? { type: "text", text, marks } : { type: "text", text });
 const link = (text, href) => txt(text, [{ type: "link", attrs: { href } }]);
@@ -7,7 +9,7 @@ const bold = (text) => txt(text, [{ type: "strong" }]);
 const code = (text) => txt(text, [{ type: "code" }]);
 const item = (...content) => ({ type: "listItem", content: [para(...content)] });
 const list = (items) => ({ type: "bulletList", content: items });
-const diffBlock = (text) => ({ type: "codeBlock", attrs: { language: "diff" }, content: [txt(text)] });
+const diffBlock = (text) => ({ type: "codeBlock", attrs: { language: "bash" }, content: [txt(text)] });
 
 /** Summary and description (Atlassian Document Format) of the fix task for blocked work item `key`. */
 export function fixTask(key, v) {
@@ -32,8 +34,8 @@ export function fixTask(key, v) {
     // The exact checks to put back, as a patch on the pull request's version of each file.
     const restores = (p.evidence ?? []).filter((e) => e.restore);
     if (restores.length) {
-      content.push(para(bold("Restore these checks"), txt(" (suggested change: make sure the old value is still what the work item asks for, then apply with git apply)")));
-      for (const e of restores) content.push(diffBlock(e.restore));
+      content.push(para(bold("Restore these checks"), txt(" (paste each block into a terminal at the repository root. If the restored test then fails, that is the real bug: fix the code)")));
+      for (const e of restores) content.push(diffBlock(applyCommand(e.restore)));
     }
   }
   content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the exact checks"), merge it with green CI, then press Check again on ${key}.`)));
