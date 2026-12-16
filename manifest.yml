@@ -125,6 +125,13 @@ modules:
       handler: index.handler
     - key: receipt
       handler: index.onIssueUpdated
+    - key: githubMergeCheck
+      handler: index.githubMergeCheck
+  webtrigger:
+    - key: github-merge-check
+      function: githubMergeCheck
+      response:
+        type: dynamic
 resources:
   - key: panel
     path: src/frontend/panel.jsx

@@ -1,6 +1,6 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Code, ErrorMessage, HelperMessage, Inline, Label, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Code, CodeBlock, ErrorMessage, HelperMessage, Inline, Label, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 // What to do right after setup, so the first check is one step away.
@@ -15,6 +15,48 @@ function TryIt({ project }) {
         {"4. Or ask the Proof of Done agent in Rovo: "}
         <Code>{`Is ${project}-1 really done?`}</Code>
       </Text>
+    </Stack>
+  );
+}
+
+// GitHub before merge: a workflow in the repository asks this app about each pull request and fails when tests were weakened.
+function GithubMergeCheck() {
+  const [setup, setSetup] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const show = async () => {
+    setBusy(true);
+    setSetup(await invoke("githubMergeCheckSetup").catch((e) => ({ ok: false, message: e.message })));
+    setBusy(false);
+  };
+  return (
+    <Stack space="space.100">
+      <Strong>Block the pull request on GitHub too</Strong>
+      <Text>The same rules can fail a GitHub pull request's checks before it merges, so a weakened test never reaches the main branch.</Text>
+      {!setup ? (
+        <Inline>
+          <Button onClick={show} isDisabled={busy}>
+            Show GitHub setup
+          </Button>
+        </Inline>
+      ) : null}
+      {setup && !setup.ok ? <SectionMessage appearance="error" title="Could not get the setup"><Text>{setup.message}</Text></SectionMessage> : null}
+      {setup?.ok ? (
+        <Stack space="space.100">
+          <Text>
+            {"1. In the GitHub repository, add an Actions secret named "}
+            <Code>PROOF_OF_DONE_URL</Code>
+            {" with this URL (keep it private):"}
+          </Text>
+          <CodeBlock language="text" text={setup.url} showLineNumbers={false} />
+          <Text>
+            {"2. Add this file as "}
+            <Code>.github/workflows/proof-of-done.yml</Code>
+            {":"}
+          </Text>
+          <CodeBlock language="yaml" text={setup.workflow} showLineNumbers={false} />
+          <Text>3. In the branch protection rule for the main branch, require the check "proof-of-done". Only repositories listed above are checked.</Text>
+        </Stack>
+      ) : null}
     </Stack>
   );
 }
@@ -240,6 +282,8 @@ function Admin() {
       {saved ? <SectionMessage appearance="success" title="Saved" /> : null}
 
       <Setup />
+
+      <GithubMergeCheck />
 
       <Overview />
 
