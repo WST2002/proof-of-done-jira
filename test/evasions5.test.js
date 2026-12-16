@@ -173,6 +173,9 @@ test("honest look-alikes of a loosened check are not blocked", () => {
   assert.deepEqual(kinds(js(["expect(result.body).toEqual(source);"], ["expect(result).toMatchObject({ body: source, type: 'png', age: 120 });"])), []);
   // "Nothing" became a value: the behaviour changed.
   assert.deepEqual(kinds(js(["expect(result).toBe('');"], ["expect(result).toMatch(/handoff --to none/);"])), []);
+  // The same count in other words, and a matcher this app does not know.
+  assert.deepEqual(kinds(js(["expect(send).toHaveBeenCalledTimes(1);"], ["expect(send).toHaveBeenCalledOnce();"])), []);
+  assert.deepEqual(kinds(js(["expect(result).toEqual({ a: 1 });"], ["expect(result).toBeValidCart();"])), []);
   // A check on something else.
   assert.deepEqual(blocking(js(["expect(result.total).toBe(3);"], ["expect(mailer.sent).toContain('receipt');"])), []);
   // The whole value, contained.

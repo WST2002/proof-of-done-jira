@@ -52,9 +52,11 @@ function condition(expr, P) {
 }
 
 const words = (s) => new Set(s.split(" "));
-const JS_EXACT = words("toBe toEqual toStrictEqual toHaveBeenCalledWith toHaveBeenLastCalledWith toHaveBeenNthCalledWith toHaveBeenCalledExactlyOnceWith toHaveLength toHaveBeenCalledTimes toHaveText toHaveValue toHaveValues toHaveURL toHaveCount toHaveTitle toMatchSnapshot toMatchInlineSnapshot toBeNull toBeUndefined toBeCloseTo equal eql eq equals");
+const JS_EXACT = words("toBe toEqual toStrictEqual toHaveBeenCalledWith toHaveBeenLastCalledWith toHaveBeenNthCalledWith toHaveBeenCalledExactlyOnceWith toHaveLength toHaveBeenCalledTimes toHaveBeenCalledOnce toHaveReturnedTimes toHaveReturnedWith toHaveText toHaveValue toHaveValues toHaveURL toHaveCount toHaveTitle toMatchSnapshot toMatchInlineSnapshot toBeNull toBeUndefined toBeCloseTo equal eql eq equals");
 const JS_PART = words("toMatchObject toContain toContainEqual toMatch toHaveProperty toContainText include contain contains match property");
 const JS_RANGE = words("toBeGreaterThan toBeGreaterThanOrEqual toBeLessThan toBeLessThanOrEqual above below least most");
+// Only matchers known to accept almost anything count as weak: a matcher of a project's own is not compared at all.
+const JS_EXISTS = words("toBeDefined toBeTruthy toBeFalsy toBeInstanceOf toBeTypeOf toHaveBeenCalled toHaveReturned toBeVisible toBeAttached toBeInTheDocument exist ok a an");
 const FLUENT_EXACT = words("isEqualTo containsExactly containsExactlyInAnyOrder containsExactlyElementsOf containsExactlyInAnyOrderElementsOf containsOnly hasSize isSameAs isTrue isFalse isNull isEmpty isZero isEqualByComparingTo Be Equal BeEquivalentTo HaveCount BeTrue BeFalse BeNull BeEmpty");
 const FLUENT_PART = words("contains containsAnyOf containsAll startsWith endsWith matches containsEntry containsKey Contain StartWith EndWith Match");
 const FLUENT_EXISTS = words("isNotNull isNotEmpty isNotBlank isPresent isInstanceOf NotBeNull NotBeEmpty BeOfType NotBeNullOrEmpty BeAssignableTo");
@@ -172,7 +174,7 @@ export function readCheck(text, P) {
       if (JS_EXACT.has(m[2])) return of(EXACT);
       if (JS_PART.has(m[2])) return of(PART);
       if (JS_RANGE.has(m[2])) return of(RANGE);
-      return /^to[A-Z]|^(?:exist|ok|an?|empty)$/.test(m[2]) ? of(EXISTS) : undefined;
+      return JS_EXISTS.has(m[2]) ? of(EXISTS) : undefined;
     }
   }
   const fluent = callArgs(text, /(?<![\w.])(?:Assertions\.)?assertThat\(/);
