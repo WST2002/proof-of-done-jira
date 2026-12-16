@@ -16,8 +16,8 @@ const same = (a, b) => {
   return norm(a) === norm(b);
 };
 
-// The two sides of an equality check, or undefined.
-function compared(text) {
+/** The two sides of an equality check, or undefined. */
+export function compared(text) {
   for (const subject of [/\bexpect\(/, /\bassertThat\(/]) {
     const a = callArgs(text, subject);
     const b = a && callArgs(a.after, EQUAL_MATCHER);
@@ -40,21 +40,31 @@ function held(value, name, side) {
   if (side === name) return SCALAR.test(value) ? value : undefined;
   const field = new RegExp(`^${escape(name)}(?:\\.(\\w+)|\\[["'](\\w+)["']\\])$`).exec(side);
   if (!field || !/^\{.*\}$/.test(value)) return undefined;
-  const entry = topArgs(value.slice(1, -1)).map((e) => /^["']?(\w+)["']?\s*:\s*(.+)$/.exec(e)).find((e) => e?.[1] === (field[1] ?? field[2]));
+  const entry = topArgs(value.slice(1, -1).trim()).map((e) => /^["']?(\w+)["']?\s*:\s*(.+)$/.exec(e)).find((e) => e?.[1] === (field[1] ?? field[2]));
   return entry && SCALAR.test(entry[2]) ? entry[2] : undefined;
 }
 
+// Where an object written over several added lines ends.
+function valueEnd(lines, at) {
+  if (!/=\s*\{\s*$/.test(lines[at].text)) return at;
+  const indent = indentOf(lines[at].text);
+  for (let i = at + 1; i < lines.length && lines[i].sign === "+"; i++) if (indentOf(lines[i].text) <= indent) return /^\s*\}/.test(lines[i].text) ? i : at;
+  return at;
+}
+const wholeValue = (lines, at) => lines.slice(at, valueEnd(lines, at) + 1).map((l, i) => (i ? l.text.trim() : l.text)).join(" ").replace(/,\s*\}/, " }");
+
 /** The removed line that asked the code for the value, when this added line fakes it. */
-export function fakedResult(path, hunk, line) {
+export function fakedResult(path, hunk, line, text) {
+  if (!hunk.removed.length || !/=/.test(text) || !ASSIGN.test(text)) return undefined;
   const at = hunk.lines.findIndex((l) => l.sign === "+" && l.line === line);
-  const fixed = at >= 0 && ASSIGN.exec(hunk.lines[at].text);
+  const fixed = at >= 0 && ASSIGN.exec(wholeValue(hunk.lines, at));
   if (!fixed || !(SCALAR.test(fixed[2]) || /^\{.+\}$/.test(fixed[2]))) return undefined;
   const [, name, value] = fixed;
   const word = new RegExp(`(?<![\\w$.])${escape(name)}(?![\\w$])`);
   // The first later line of the same block that uses the name must be the check itself: a value that is passed on is test input.
   const indent = indentOf(hunk.lines[at].text);
   let check;
-  for (const l of hunk.lines.slice(at + 1)) {
+  for (const l of hunk.lines.slice(valueEnd(hunk.lines, at) + 1)) {
     if (l.sign === "-" || !l.text.trim() || isComment(path, l.text)) continue;
     if (indentOf(l.text) < indent) return undefined;
     if (!word.test(withoutStrings(l.text))) continue;
