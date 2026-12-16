@@ -292,7 +292,9 @@ resolver.define("timeline", async ({ payload, context }) => {
 
 resolver.define("overview", admin(async () => {
   try {
-    return { ok: true, projects: byProject(await recentIssues("asApp", "updated >= -30d ORDER BY updated DESC")) };
+    const since = Date.now() - 30 * 24 * 3600 * 1000;
+    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC");
+    return { ok: true, projects: byProject(issues.filter((i) => i.record?.checkedAt && Date.parse(i.record.checkedAt) >= since)) };
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -327,7 +329,7 @@ resolver.define("saveSettings", admin(async ({ payload }) => {
 // --- guided setup: preview, then apply, the validator and condition on a project's transitions into Done ---------
 const jira = (path, init) => jiraAs("asApp", path, init);
 
-async function projectPlans(projectKey) {
+async function projectPlans(projectKey, hideDone = false) {
   const project = await jira(route`/rest/api/3/project/${projectKey}`);
   if (project.style === "next-gen") return { project: project.name, teamManaged: true, plans: [] };
   const schemes = await jira(route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
@@ -340,7 +342,7 @@ async function projectPlans(projectKey) {
     const mine = (type, key) => (caps.forgeRules ?? []).find((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
     const validator = mine("Validator", "proof-of-done-validator");
     const condition = mine("Condition", "proof-of-done-condition");
-    if (validator && condition) plans.push(planSetup({ workflow, statuses: read.statuses, validator, condition }));
+    if (validator && condition) plans.push(planSetup({ workflow, statuses: read.statuses, validator, condition, hideDone }));
   }
   return { project: project.name, teamManaged: false, plans };
 }
@@ -352,7 +354,7 @@ resolver.define("projects", admin(async () => {
 
 resolver.define("previewSetup", admin(async ({ payload }) => {
   try {
-    const { project, teamManaged, plans } = await projectPlans(payload.projectKey);
+    const { project, teamManaged, plans } = await projectPlans(payload.projectKey, Boolean(payload.hideDone));
     return { ok: true, project, teamManaged, plans: plans.map(({ workflow, changes, alreadyDone }) => ({ workflow, changes, alreadyDone })) };
   } catch (e) {
     return { ok: false, message: e.message };
@@ -361,7 +363,7 @@ resolver.define("previewSetup", admin(async ({ payload }) => {
 
 resolver.define("applySetup", admin(async ({ payload }) => {
   try {
-    const { plans } = await projectPlans(payload.projectKey);
+    const { plans } = await projectPlans(payload.projectKey, Boolean(payload.hideDone));
     for (const plan of plans.filter((p) => !p.alreadyDone)) await jira(route`/rest/api/3/workflows/update`, { method: "POST", body: JSON.stringify(plan.update) });
     return { ok: true, applied: plans.filter((p) => !p.alreadyDone).length };
   } catch (e) {

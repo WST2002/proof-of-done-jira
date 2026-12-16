@@ -1,6 +1,6 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Code, ErrorMessage, HelperMessage, Inline, Label, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 // What to do right after setup, so the first check is one step away.
@@ -8,12 +8,20 @@ function TryIt({ project }) {
   return (
     <Stack space="space.050">
       <Strong>Try it now</Strong>
-      <Text>{`1. Open a ${project} work item whose key is in a pull request's title or branch name.`}</Text>
-      <Text>2. The Proof of Done panel on the work item shows what is missing, with file, line and the patch to restore a weakened test. Press Check again after a change.</Text>
+      {project === "DEMO" ? (
+        <Text>
+          {"1. Open "}
+          <Link href="/browse/DEMO-2">DEMO-2</Link>
+          {": its pull request loosened a test."}
+        </Text>
+      ) : (
+        <Text>{`1. Open a ${project} work item whose key is in a pull request's title or branch name.`}</Text>
+      )}
+      <Text>2. In the work item's right column, open the Proof of Done section: it shows what is missing, with file, line and the patch to restore a weakened test. Press Check again after a change.</Text>
       <Text>3. Move it to Done: it moves only if every check passes.</Text>
       <Text>
         {"4. Or ask the Proof of Done agent in Rovo: "}
-        <Code>{`Is ${project}-1 really done?`}</Code>
+        <Code>{`Is ${project}-${project === "DEMO" ? 2 : 1} really done?`}</Code>
       </Text>
     </Stack>
   );
@@ -26,23 +34,28 @@ function Setup() {
   const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [hideDone, setHideDone] = useState(false);
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
   }, []);
 
-  const look = async (key) => {
+  const look = async (key, hide = hideDone) => {
     setProject(key);
     setResult(null);
     setPreview(null);
     setBusy(true);
-    setPreview(await invoke("previewSetup", { projectKey: key }));
+    setPreview(await invoke("previewSetup", { projectKey: key, hideDone: hide }));
     setBusy(false);
+  };
+  const toggleHide = (e) => {
+    setHideDone(e.target.checked);
+    if (project) look(project, e.target.checked);
   };
   const apply = async () => {
     setBusy(true);
-    setResult(await invoke("applySetup", { projectKey: project }));
-    setPreview(await invoke("previewSetup", { projectKey: project }));
+    setResult(await invoke("applySetup", { projectKey: project, hideDone }));
+    setPreview(await invoke("previewSetup", { projectKey: project, hideDone }));
     setBusy(false);
   };
 
@@ -50,11 +63,12 @@ function Setup() {
   return (
     <Stack space="space.150">
       <Strong>Step 2: Turn it on for a project</Strong>
-      <Text>Choose a project to preview the change:</Text>
+      <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
+      <Checkbox isChecked={hideDone} onChange={toggleHide} label="Also hide Done while the last check failed (stricter, but Jira then shows no reason on the board: people must open the work item's Proof of Done section)" />
       <Inline space="space.100" shouldWrap>
         {projects.map((p) => (
           <Button key={p.key} appearance={project === p.key ? "primary" : "default"} onClick={() => look(p.key)}>
-            {`${p.name} (${p.key})`}
+            {`${p.name} · ${p.key}`}
           </Button>
         ))}
       </Inline>
@@ -112,7 +126,7 @@ function Overview() {
       ) : (
         <Text>No work item was checked in the last 30 days. Turn it on for a project in Step 2 above, then open a work item or move it to Done.</Text>
       )}
-      <HelperMessage>Each project's sidebar has a Proof of Done page with every block, catch and override.</HelperMessage>
+      <HelperMessage>Every block, catch and override of a project: open the project, then its Proof of Done dashboard tab (under More if the tabs are full).</HelperMessage>
     </Stack>
   );
 }
@@ -177,15 +191,15 @@ function Admin() {
   return (
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
-      <SectionMessage appearance="discovery" title="See it work with no setup">
-        <Text>Create a company-managed Jira project with the key DEMO and work items DEMO-1 to DEMO-4. DEMO reads a public demo repository, so open DEMO-2 to see a blocked one right away. Then turn it on for DEMO below to block Done.</Text>
+      <SectionMessage appearance="discovery" title="Try it on a demo project (about 5 minutes)">
+        <Text>Create a company-managed Jira project with the key DEMO and four work items (DEMO-1 to DEMO-4). No repository or token is needed: DEMO reads a public demo repository. Then open DEMO-2 and its Proof of Done section in the right column to see a blocked one. Turn it on for DEMO in Step 2 to block Done.</Text>
       </SectionMessage>
       <Strong>Step 1: Connect your repositories</Strong>
 
       <Stack space="space.100">
         <Label labelFor="repos">Repositories</Label>
-        <TextArea id="repos" minimumRows={4} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"acme/shop\nPAY=acme/payments"} />
-        <HelperMessage>One per line. GitHub: owner/name. Bitbucket Cloud: bitbucket:workspace/name. A line on its own is used for every project; KEY=repository sets it for one Jira project.</HelperMessage>
+        <TextArea id="repos" minimumRows={4} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"e.g. acme/shop\ne.g. PAY=acme/payments"} />
+        <HelperMessage>One repository per line: owner/name for GitHub, bitbucket:workspace/name for Bitbucket Cloud. A plain line is used for every project. To give one Jira project its own repository, write KEY=repository, for example PAY=acme/payments.</HelperMessage>
         {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only") && !p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
@@ -202,7 +216,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="warn">Warn only, do not block (optional)</Label>
-        <Textfield id="warn" value={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="SHOP, WEB" />
+        <Textfield id="warn" value={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
         <HelperMessage>Project keys where a failed check lets the work item reach Done and leaves a warning receipt with the reasons, instead of blocking. Good for a first few weeks; remove a project here to switch on blocking.</HelperMessage>
         {problems.filter((p) => p.startsWith("Warn only")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
@@ -211,7 +225,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="review">Review required when tests change (optional)</Label>
-        <Textfield id="review" value={reviewProjects} onChange={(e) => setReviewProjects(e.target.value)} placeholder="SHOP, WEB" />
+        <Textfield id="review" value={reviewProjects} onChange={(e) => setReviewProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
         <HelperMessage>Project keys where a pull request that changes a test needs an approval from someone other than its author before the work item can move to Done. The receipt names who approved it.</HelperMessage>
         {problems.filter((p) => p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
