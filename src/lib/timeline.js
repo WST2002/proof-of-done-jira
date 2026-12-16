@@ -19,6 +19,8 @@ const SAYS = {
   "commented-out": "commented out an existing check",
   "early-return": "returned from a test before its checks",
   tolerance: "widened a check's tolerance",
+  "expected-failure": "marked an existing test as expected to fail",
+  "ci-test-off": "stopped CI from running the tests",
 };
 
 /** commits: [{ sha, message, date, diff, ci: "passed" | "failed" | "running" | "none" }] oldest first. */

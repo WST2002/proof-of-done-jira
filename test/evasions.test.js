@@ -71,7 +71,8 @@ test("existing assertions wrapped in a new block comment block", () => {
 
 test("a comment added next to an assertion that stays, or a comment that only mentions expect, is not flagged", () => {
   assert.deepEqual(kinds(hunk("src/cart.test.js", [" test('total', () => {", "+  // expect the shipping fee to be included", "   expect(total(cart)).toBe(42);", " });"])), []);
-  assert.deepEqual(kinds(hunk("src/cart.test.js", [" test('total', () => {", "-  expect(total(cart)).toBe(42);", "+  // shipping is included since #12", "+  expect(total(cart)).toBe(47);", " });"])), []);
+  // A new expected value with no code change in the pull request is a heads-up, never a block.
+  assert.deepEqual(blocking(hunk("src/cart.test.js", [" test('total', () => {", "-  expect(total(cart)).toBe(42);", "+  // shipping is included since #12", "+  expect(total(cart)).toBe(47);", " });"])), []);
   assert.deepEqual(kinds(hunk("src/cart.test.js", ["+/* a block comment above the tests */", " test('total', () => {", "   expect(total(cart)).toBe(42);"])), []);
 });
 
@@ -144,7 +145,7 @@ test("an unconditional Go skip inside an existing test blocks", () => {
 test("//go:build ignore added to a Go test file blocks; other build tags do not", () => {
   assert.deepEqual(blocking(hunk("cart_test.go", ["+//go:build ignore", "+", " package cart"])), ["skipped"]);
   assert.deepEqual(blocking(hunk("cart_test.go", ["+// +build ignore", " package cart"])), ["skipped"]);
-  assert.deepEqual(kinds(hunk("cart_test.go", ["+//go:build integration", "+", " package cart"])), []);
+  assert.deepEqual(blocking(hunk("cart_test.go", ["+//go:build integration", "+", " package cart"])), []);
   assert.deepEqual(kinds(hunk("tools/gen.go", ["+//go:build ignore", " package main"])), []);
 });
 
@@ -289,7 +290,7 @@ test("a Go exact comparison loosened to a zero-value check blocks", () => {
 });
 
 test("a Go comparison changed to another exact value is not flagged", () => {
-  assert.deepEqual(kinds(hunk("cart_test.go", ['-\tif got := Total(c); got != 42 { t.Errorf("got %d", got) }', '+\tif got := Total(c); got != 47 { t.Errorf("got %d", got) }'])), []);
+  assert.deepEqual(blocking(hunk("cart_test.go", ['-\tif got := Total(c); got != 42 { t.Errorf("got %d", got) }', '+\tif got := Total(c); got != 47 { t.Errorf("got %d", got) }'])), []);
   assert.deepEqual(kinds(hunk("cart_test.go", ["-\tif err != nil {", "+\tif err == nil {", ' \t\tt.Fatal("want an error")', " \t}"])), []);
 });
 

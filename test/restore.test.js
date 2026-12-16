@@ -123,3 +123,23 @@ test("a commented-out check and a CI test step made unable to fail come with pat
   const yml = "    steps:\n      - run: npm test || true\n";
   assert.equal(apply(f.restore, ".github/workflows/ci.yml", yml), "    steps:\n      - run: npm test\n");
 });
+
+test("the new kinds with an old line to put back come with patches git applies", () => {
+  const cases = [
+    ["tests/Billing.Tests/InvoiceTests.cs", ["    }", "", "    [Fact]", "    public void LateFee()"], 2, '    [Fact(Skip = "flaky")]'],
+    ["test/queue.test.mjs", ["", "test('drains', () => {", "  assert.equal(q.drain(), 1);", "});"], 1, "test('drains', { skip: 'revisit' }, () => {"],
+    ["e2e/login.spec.ts", ["", "test('remembers the user', async ({ page }) => {", "  await page.goto('/login');", "});"], 1, "test.fail('remembers the user', async ({ page }) => {"],
+    ["Makefile", ["test:", "\tpytest -q tests/", "", "build:"], 1, "\t-pytest -q tests/"],
+    ["build.gradle", ["        rule {", "            limit {", "                minimum = 0.80", "            }"], 2, "                minimum = 0.40"],
+    [".nycrc", ["{", '  "all": true,', '  "check-coverage": true,', '  "lines": 85'], 2, '  "check-coverage": false,'],
+    ["test/v.spec.ts", ["it('rejects', () => {", '  expect(() => v(-5)).toThrow("Amount must be positive");', "});", ""], 1, "  expect(() => v(-5)).toThrow();"],
+  ];
+  for (const [path, before, at, now] of cases) {
+    const afterLines = before.map((l, i) => (i === at ? now : l));
+    const header = path === "build.gradle" ? " jacocoTestCoverageVerification {" : "";
+    const diff = [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, `@@ -1,${before.length} +1,${before.length} @@${header}`, ...before.map((l, i) => (i === at ? `-${l}\n+${now}` : ` ${l}`)), ""].join("\n");
+    const f = findTampering(diff).find((x) => x.restore);
+    assert.ok(f, path);
+    assert.equal(apply(f.restore, path, `${afterLines.join("\n")}\n`), `${before.join("\n")}\n`, path);
+  }
+});
