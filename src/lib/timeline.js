@@ -21,6 +21,9 @@ const SAYS = {
   tolerance: "widened a check's tolerance",
   "expected-failure": "marked an existing test as expected to fail",
   "ci-test-off": "stopped CI from running the tests",
+  "cases-removed": "took cases out of a table test",
+  "subject-mocked": "mocked the code the test checks",
+  "fewer-runs": "cut how many times a test runs",
 };
 
 /** commits: [{ sha, message, date, diff, ci: "passed" | "failed" | "running" | "none" }] oldest first. */

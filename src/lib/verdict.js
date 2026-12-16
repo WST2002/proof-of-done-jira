@@ -33,6 +33,9 @@ const WHY = {
   tolerance: "The check now accepts results far from the right value, so a wrong result can still go green.",
   "expected-failure": "The test now passes while the code is broken, and fails only once someone fixes it.",
   "ci-test-off": "The tests are still in the repository, but CI no longer runs them, so a green check says nothing about them.",
+  "cases-removed": "The test still runs, but on fewer inputs, so the cases that were taken out can break without CI noticing.",
+  "subject-mocked": "The code under test is replaced by a mock that returns the expected value, so the test passes whatever the real code does.",
+  "fewer-runs": "The test still passes, but it now tries so few inputs that a failing case is unlikely to come up.",
 };
 
 function prProblems(pr, warnings, { reviewRequired = false } = {}) {
