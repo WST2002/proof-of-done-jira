@@ -258,7 +258,7 @@ These cases were written together with the rules, so they show that the rules do
 
 | Merged pull requests | Blocked |
 |---|---|
-| 128 of three own repositories, [claude-code-skills](https://github.com/WST2002/claude-code-skills), [which-ai-to-use](https://github.com/WST2002/which-ai-to-use) and this one | 0 |
+| 160 of three own repositories, [claude-code-skills](https://github.com/WST2002/claude-code-skills), [which-ai-to-use](https://github.com/WST2002/which-ai-to-use) and this one | 0 |
 | 200 of docusaurus, requests, nest and sentry | 3, each lost tests with none added back |
 | 121 of 13 repositories (Playwright, Vite, pandas, Prometheus, OkHttp, pydantic, pytest, Rails, Spring Boot, Tokio, Terraform, Laravel, EF Core) | 1, three tests removed to make CI faster |
 | 139 of 14 repositories (Alamofire, Polly, TanStack Query, Ruff, Coil, Composer, Django, FastAPI, kind, Nx, Phoenix, RuboCop, bat, Svelte) | 0 |
