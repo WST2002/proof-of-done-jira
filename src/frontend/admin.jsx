@@ -88,7 +88,7 @@ function Setup({ refresh }) {
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
         <SectionMessage appearance="information" title="Team-managed project">
-          <Text>Open the project's settings, then Workflow, select the transition into Done and add the Proof of Done rule there.</Text>
+          <Text>In this project, add the check by hand: open its settings → Work types → any work type → Edit workflow. Press Add rule → Validate details → Proof of Done, choose the transition into Done and press Add. Then press Update workflow and Save.</Text>
         </SectionMessage>
       ) : null}
       {company && !plans.length && !preview.locked.length ? (
