@@ -2,6 +2,7 @@ modules:
   jira:workflowCondition:
     - key: proof-of-done-condition
       name: Proof of Done (hide Done while the last check failed)
+      projectTypes: [company-managed, team-managed]
       description: Hides the transition while the work item's last Proof of Done check failed. Re-check from the Proof of Done panel to bring it back.
       expression: "issue.properties['proof-of-done'] == null || issue.properties['proof-of-done'].passed == true"
   trigger:
@@ -44,6 +45,7 @@ modules:
   jira:workflowValidator:
     - key: proof-of-done-validator
       name: Proof of Done
+      projectTypes: [company-managed, team-managed]
       description: Allows the transition only when the work item's pull requests are
         merged, their checks really ran and passed, and their tests were not
         weakened.
