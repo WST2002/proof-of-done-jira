@@ -246,6 +246,7 @@ function Demo({ onReady }) {
           {step ? <Text>{step}</Text> : null}
         </Inline>
         {error ? <ErrorMessage>{`The demo project is not finished: ${error}`}</ErrorMessage> : null}
+        {/trash/.test(error ?? "") ? <Link href="/jira/settings/projects/trash" openNewTab>Open the trash</Link> : null}
       </Stack>
     </SectionMessage>
   );
