@@ -12,6 +12,14 @@ const isTestSide = (f) => isTestFile(f) || SNAPSHOT.test(f);
 const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested"]);
 const MAX_FINDINGS = 4;
 
+/** One sentence for an agent: how many changes make the tests prove less, and whether the list holds them all. */
+export function evidenceSummary(problems) {
+  const listed = problems.reduce((n, p) => n + (p.evidence?.length ?? 0), 0);
+  const unlisted = problems.reduce((n, p) => n + (p.unlisted ?? 0), 0);
+  if (!listed) return null;
+  return `${listed + unlisted} change(s) make the tests prove less.${unlisted ? ` Only the first ${MAX_FINDINGS} of each pull request are listed here.` : ""}`;
+}
+
 function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   const name = `PR #${pr.number}`;
   const out = [];
@@ -47,11 +55,13 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   const findings = all.filter((x) => !isHeadsUp(x));
   if (findings.length) {
     const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${detail(f) ? ` (${detail(f)})` : ""}`);
-    if (findings.length > MAX_FINDINGS) listed.push(`and ${findings.length - MAX_FINDINGS} more`);
+    const unlisted = Math.max(0, findings.length - MAX_FINDINGS);
+    if (unlisted) listed.push(`and ${unlisted} more`);
     add("tampering", `changes that can make checks pass without fixing anything: ${listed.join("; ")}.`);
     // The panel shows each change as before → after: the moment a reviewer sees why green is not proof.
     // Nearby changes share one restore patch: it is shown with the first of them, and the others point to it.
     const shown = new Set();
+    if (unlisted) out.at(-1).unlisted = unlisted;
     out.at(-1).evidence = findings.slice(0, MAX_FINDINGS).map((f) => {
       const { file, line, kind, text, before, restore, items, more } = f;
       const again = restore && shown.has(restore);

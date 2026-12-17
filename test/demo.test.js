@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEMO_ITEMS, demoState, demoProject, demoIssue } from "../src/lib/demo.js";
+import { DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateError } from "../src/lib/demo.js";
 
 const items = (n) => DEMO_ITEMS.slice(0, n).map((i, k) => ({ key: `DEMO-${k + 1}`, summary: i.summary }));
 const classic = { key: "DEMO", style: "classic" };
@@ -41,4 +41,10 @@ test("each work item uses a normal work type and says what it shows", () => {
   assert.match(JSON.stringify(body.fields.description), /loosened/);
   assert.equal(demoIssue(DEMO_ITEMS[0], [{ id: "1", name: "Epic", hierarchyLevel: 1 }, { id: "9", name: "Aufgabe", hierarchyLevel: 0 }]).fields.issuetype.id, "9");
   assert.equal(demoIssue(DEMO_ITEMS[0], [{ id: "2", name: "Sub-task", subtask: true }]), null);
+});
+
+test("a demo project still in Jira's trash is named as the reason, instead of Jira's bare \"already exists\"", () => {
+  assert.match(demoCreateError("A project with that name already exists."), /trash/);
+  assert.match(demoCreateError("Project 'Checkout (demo)' uses this project key."), /trash/);
+  assert.equal(demoCreateError("You cannot create projects."), "You cannot create projects.");
 });

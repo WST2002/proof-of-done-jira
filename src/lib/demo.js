@@ -31,6 +31,12 @@ export const demoProject = (leadAccountId) => ({
   leadAccountId,
 });
 
+/** Jira's refusal in words that help: a deleted project keeps its name and key while it is in the trash. */
+export const demoCreateError = (message) =>
+  /already exists|uses this project key/.test(message)
+    ? 'a project with the name "Checkout (demo)" or the key DEMO already exists, most likely in the trash. Restore it or delete it for good there, then press the button again.'
+    : message;
+
 /** The create request for one demo work item, or null when the project has no plain work type. */
 export function demoIssue(item, types) {
   const plain = types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0);

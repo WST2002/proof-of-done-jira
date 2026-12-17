@@ -1,6 +1,7 @@
 // Real GitHub, no mocks: the cache is a plain in-memory store with the same get/set as Forge storage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { githubTest } from "./github-limit.js";
 import { linkedPullRequests } from "../src/lib/github.js";
 import { cacheKey } from "../src/lib/prcache.js";
 
@@ -19,7 +20,7 @@ test("cache keys use only characters Forge storage allows, and change with the c
   assert.notEqual(k, cacheKey("bitbucket", "acme/shop", 7, "abc123"));
 });
 
-test("a second check of a finished pull request reads its files, diff and commits from the cache, CI fresh, and the result is the same", async () => {
+githubTest("a second check of a finished pull request reads its files, diff and commits from the cache, CI fresh, and the result is the same", async () => {
   const cache = store();
   const token = process.env.GITHUB_TOKEN;
   const first = counting();
@@ -37,7 +38,7 @@ test("a second check of a finished pull request reads its files, diff and commit
   assert.ok(second.urls.some((u) => /\/pulls\/18\/reviews/.test(u)));
 });
 
-test("without a cache nothing changes", async () => {
+githubTest("without a cache nothing changes", async () => {
   const prs = await linkedPullRequests({ fetch, token: process.env.GITHUB_TOKEN, repo: "WST2002/claude-code-skills", key: "0.4.2" });
   assert.ok(prs.some((p) => p.number === 18));
 });

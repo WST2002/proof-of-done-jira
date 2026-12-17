@@ -6,8 +6,8 @@ import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } f
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
 import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
-import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue } from "./lib/demo.js";
-import { verdict } from "./lib/verdict.js";
+import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateError } from "./lib/demo.js";
+import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
@@ -134,14 +134,14 @@ export async function checkDone(payload) {
   return { issueKey: key, done: v.done, message: v.message, problems: v.problems, pullRequests: v.prs };
 }
 
-// Rovo / MCP: every change that makes the tests prove less, as before → after.
+// Rovo / MCP: the changes that make the tests prove less, as before → after.
 export async function getTestEvidence(payload) {
   const key = issueKeyOf(payload);
   const missing = await unseen(key);
   if (missing) return missing;
   const v = await evaluate(key);
   const evidence = (v.problems ?? []).flatMap((p) => (p.evidence ?? []).map((e) => ({ pr: p.pr, ...e })));
-  return { issueKey: key, done: v.done, summary: evidence.length ? `${evidence.length} change(s) make the tests prove less.` : v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
+  return { issueKey: key, done: v.done, summary: evidenceSummary(v.problems ?? []) ?? v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
 }
 
 // Rovo / MCP: commit by commit, and where CI turned green after the tests were changed.
@@ -430,7 +430,7 @@ const demoStep = (fn) => admin(async (req) => {
   try {
     return { ok: true, ...(await fn(req)) };
   } catch (e) {
-    return { ok: false, message: e.message };
+    return { ok: false, message: demoCreateError(e.message) };
   }
 });
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { verdict } from "../src/lib/verdict.js";
+import { verdict, evidenceSummary } from "../src/lib/verdict.js";
 
 const diff = (path, removed, added) =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n${removed.map((l) => `-${l}`).join("\n")}\n${added.map((l) => `+${l}`).join("\n")}\n`;
@@ -133,6 +133,17 @@ test("a weakened assertion carries its before and after for the panel", () => {
   const pr = { ...goodPr, diff: diff("src/price.js", ["return p"], ["return p * 0.9"]) + diff("test/price.test.js", ["expect(f(10)).toBe(10)"], ["expect(f(10)).toBeDefined()"]) };
   const [ev] = verdict([pr]).problems.find((p) => p.kind === "tampering").evidence;
   assert.deepEqual(ev, { file: "test/price.test.js", line: 1, kind: "weakened", says: "replaces an exact assertion with a weaker one", why: "The old line checked one exact value. The new one passes for almost any value, so a wrong result would still go green.", before: "expect(f(10)).toBe(10)", after: "expect(f(10)).toBeDefined()", restore: "--- a/test/price.test.js\n+++ b/test/price.test.js\n@@ -1,1 +1,1 @@\n-expect(f(10)).toBeDefined()\n+expect(f(10)).toBe(10)\n" });
+});
+
+test("more weakened tests than are listed are still counted, so an agent never reads the list as complete", () => {
+  const n = [1, 2, 3, 4, 5, 6];
+  const pr = { ...goodPr, diff: diff("test/price.test.js", n.map((i) => `expect(f(${i})).toBe(${i})`), n.map((i) => `expect(f(${i})).toBeDefined()`)) };
+  const { problems } = verdict([pr]);
+  assert.equal(problems.find((p) => p.kind === "tampering").evidence.length, 4);
+  assert.equal(evidenceSummary(problems), "6 change(s) make the tests prove less. Only the first 4 of each pull request are listed here.");
+  const one = { ...goodPr, diff: diff("test/price.test.js", ["expect(f(1)).toBe(1)"], ["expect(f(1)).toBeDefined()"]) };
+  assert.equal(evidenceSummary(verdict([one]).problems), "1 change(s) make the tests prove less.");
+  assert.equal(evidenceSummary([]), null);
 });
 
 test("a check with an unknown result does not count as passed", () => {
