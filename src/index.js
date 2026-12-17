@@ -42,9 +42,9 @@ async function jiraAs(as, path, init) {
   return body;
 }
 
-async function labelsOf(key) {
-  const res = await api.asApp().requestJira(route`/rest/api/3/issue/${key}?fields=labels`, { headers: { Accept: "application/json" } });
-  return res.ok ? (await res.json()).fields?.labels ?? [] : [];
+async function issueFields(key) {
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue/${key}?fields=labels,created`, { headers: { Accept: "application/json" } });
+  return res.ok ? (await res.json()).fields ?? {} : {};
 }
 
 // The result is saved on the work item, so a workflow condition can hide Done while the last check failed,
@@ -69,7 +69,8 @@ async function evaluate(key) {
 
 async function strictEvaluate(key) {
   const { config, token, bitbucketToken, skipLabel, reviewProjects } = await settings();
-  const skipped = skipReason(await labelsOf(key), skipLabel);
+  const { labels = [], created } = await issueFields(key);
+  const skipped = skipReason(labels, skipLabel);
   if (skipped) return { done: true, skipped: true, repo: "", prs: [], problems: [], message: skipped };
   const repo = repoFor(config, key);
   if (!repo) return { done: false, repo, prs: [], problems: [], message: "Proof of Done is not set up for this project yet: a Jira admin can add the GitHub or Bitbucket repository under Jira settings → Apps → Proof of Done settings." };
@@ -81,7 +82,7 @@ async function strictEvaluate(key) {
     if (v.done) return v;
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
     // Read from app storage, never from an issue property: anyone who can edit a work item can write its properties.
-    const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs);
+    const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
     return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
   } catch (e) {
     return { done: false, repo, prs: [], problems: [], message: `Could not check ${hostOf(repo)}, so Done is blocked for now: ${e.message}` };
