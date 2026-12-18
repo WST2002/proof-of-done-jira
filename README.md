@@ -138,7 +138,7 @@ You need to be a Jira admin on the site. Nothing is downloaded or installed on y
    - If other projects use the same workflow, the preview names them, because the check then applies there too.
    - Jira does not let anyone change its built-in `jira` workflow. If some work types use it, the page says so; give them a workflow of your own to check them too.
    - To stop, pick the project again and press **Turn it off for this project**: only Proof of Done's own rules are taken out of the workflow.
-   - **Apply** works on company-managed projects. In a team-managed project, add the check by hand: its settings → Work types → any work type → Edit workflow → Add rule → Validate details → **Proof of Done**. Choose the transition into Done, press **Add**, then **Update workflow** and **Save**.
+   - **Apply** works on company-managed projects. In a team-managed project, add the check by hand: its settings → Work types → any work type → Edit workflow → Add Rule → Validate details → **Proof of Done** → **Select**. Choose the transition into Done, press **Add**, then **Update workflow** and **Save**.
 6. **Link your pull requests.** Put the work item key in the pull request title or branch name, for example `SHOP-12: fix checkout total` or branch `SHOP-12-checkout`.
 7. **Work with no code** (design, research, a meeting): add the label `no-code` to the work item and it moves to Done without a pull request. You can rename that label on the settings page.
 
