@@ -19,8 +19,8 @@ function headline(result, key) {
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
   if (result.problems?.some((p) => p.kind === "tampering")) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
-    const where = merged ? `in a new pull request with ${key} in its title (the old one is merged)` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put them right ${where} with the step or patch under each one, then press Check again.` };
+    const where = merged ? `in a new pull request with ${key} in its title, because the old one is merged` : "in the pull request";
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: use the step or patch under each one to put them right ${where}, then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
