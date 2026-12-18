@@ -88,7 +88,7 @@ function Setup({ refresh }) {
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
         <SectionMessage appearance="information" title="Team-managed project">
-          <Text>In this project, add the check by hand: open its Space settings (in the ••• menu next to its name; Project settings on older sites) → Work types → pick a work type → Edit workflow. Press Add Rule, open the Validate details tab → Proof of Done → Select, choose a transition into Done and press Add. Do this for every transition that ends in Done. Then press Update workflow and Save; if Jira asks which work types to use the workflow for, keep them all. If your work types have different workflows, do this for each one.</Text>
+          <Text>In this project, first add its repository in Step 1, then add the check by hand: open its Space settings (in the ••• menu next to its name; Project settings on older sites) → Work types → pick a work type → Edit workflow. Press Add Rule, open the Validate details tab → Proof of Done → Select, choose a transition into Done and press Add. Do this for every transition that ends in Done. Then press Update workflow and Save; if Jira asks which work types to use the workflow for, keep them all. If your work types have different workflows, do this for each one.</Text>
         </SectionMessage>
       ) : null}
       {company && !plans.length && !preview.locked.length ? (

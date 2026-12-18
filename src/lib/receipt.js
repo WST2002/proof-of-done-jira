@@ -63,7 +63,7 @@ export function overrideNote(saved, v) {
     content: [
       para(bold("Proof of Done override"), txt(" by "), { type: "mention", attrs: { id: saved.accountId } }),
       para(bold("Reason: "), txt(saved.reason)),
-      para(txt(`What the check found: ${v.message}`)),
+      para(txt(`What the check found: ${String(v.message ?? "").replace(/\s*Fix these, then try again\.$/, "")}`)),
       para(txt(`It covers commits ${saved.shas.map((s) => s.slice(0, 7)).join(", ")}; a new commit makes the check run again.`, [{ type: "em" }])),
     ],
   };
