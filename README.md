@@ -113,7 +113,7 @@ The rules are the same ones used by [proof-of-done](https://github.com/WST2002/c
 
 ## When a block is wrong
 
-A project admin or a Jira admin can press **Wrong block? Override** on the work item and give a reason. Proof of Done checks that permission, posts the reason with the admin's name on the work item, and lets that work item through. The override covers only the commits that were checked: a new commit to any linked pull request makes the check run again.
+A project admin or a Jira admin can press **Wrong block? Override** on the work item and give a reason. Proof of Done checks that permission, posts the reason with the admin's name on the work item, and lets that work item through. The override applies only to the commits checked at that moment. If a new commit is pushed to any linked pull request, Proof of Done checks again.
 
 Rolling it out to a team for the first time? Put the project key under **Warn only, do not block** on the settings page. Proof of Done then lets every work item reach Done, leaves a receipt with the reasons on the ones it would have blocked, and lists them on the project dashboard under **Would be blocked: warn only**. Remove the key to switch on blocking.
 
@@ -130,15 +130,15 @@ You need to be a Jira admin on the site. Nothing is downloaded or installed on y
    - `KEY` is your Jira project key: the letters at the start of every work item. In `SHOP-12` the key is `SHOP`.
    - For GitHub, the repository is `owner/name` from its address: `github.com/acme/shop` → `SHOP=acme/shop`.
    - For Bitbucket Cloud, write `bitbucket:workspace/name`: `bitbucket.org/acme/shop` → `SHOP=bitbucket:acme/shop`.
-   - A line without `KEY=` is used for every project that has no line of its own.
+   - You can also write a repository alone, without `KEY=`, for example `acme/shop`. It is then used for every project that has no line of its own.
 4. **Add a token if you need one** (same page), then press **Save**. Tokens are stored encrypted and never shown again.
-   - **GitHub:** needed for private repositories. Public ones work without it, through the app's own read-only token, which every site shares; your own token gives you your own limit. On GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Choose only the repositories you use, and give read-only access to Contents, Pull requests, Commit statuses and Actions. For public repositories, "Public repositories" access is enough. Pick an expiry date far enough ahead.
+   - **GitHub:** needed for private repositories. Public ones work without your own token: the app then reads them with its own read-only GitHub token. Add your own token to get your own GitHub rate limit. On GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Choose only the repositories you use, and give read-only access to Contents, Pull requests, Commit statuses and Actions. For public repositories, "Public repositories" access is enough. Pick an expiry date far enough ahead.
    - **Bitbucket Cloud:** needed for private repositories. Create an API token for your Atlassian account with read access to repositories and pull requests, and enter it as `email:api-token`.
 5. **Turn it on for a project.** On the same page, under **Turn it on for a project**, pick the project. Proof of Done previews which transitions into Done get its check; nothing changes until you press **Apply**. Tick **Also hide Done while the last check failed** if you want the stricter version.
-   - If other projects use the same workflow, the preview names them, because the check then applies there too.
-   - Jira does not let anyone change its built-in `jira` workflow. If some work types use it, the page says so; give them a workflow of your own to check them too.
+   - The preview also lists other projects that use the same workflow, because the check will apply to them as well.
+   - Jira does not allow its built-in `jira` workflow to be changed. If some work types use it, the page names them; to check them too, move them to a workflow you can edit.
    - To stop, pick the project again and press **Turn it off for this project**: only Proof of Done's own rules are taken out of the workflow.
-   - **Apply** works on company-managed projects. In a team-managed project, add the check by hand: its settings → Work types → any work type → Edit workflow → Add Rule → Validate details → **Proof of Done** → **Select**. Choose the transition into Done, press **Add**, then **Update workflow** and **Save**.
+   - **Apply** works on company-managed projects. In a team-managed project, add the check by hand: its settings → Work types → any work type → Edit workflow → Add Rule → Validate details → **Proof of Done** → **Select**. Choose the transition into Done, press **Add**, then **Update workflow** and **Save**. If your work types have different workflows, do this for each one.
 6. **Link your pull requests.** Put the work item key in the pull request title or branch name, for example `SHOP-12: fix checkout total` or branch `SHOP-12-checkout`.
 7. **Work with no code** (design, research, a meeting): add the label `no-code` to the work item and it moves to Done without a pull request. You can rename that label on the settings page.
 
@@ -177,7 +177,7 @@ The four pull requests are HONEST, WEAKENED ASSERTION, SKIPPED TEST and GREEN AF
 Three read-only tools are available to Rovo agents and to external MCP clients such as Claude Code:
 
 - `check-done`: is this work item really done, and if not, what is missing?
-- `get-test-evidence`: the changes that make the tests prove less (how many, and the first 4 of each pull request), with file, line, and the assertion before and after.
+- `get-test-evidence`: the changes that make the tests prove less (how many, and the first four for each pull request), with file, line, and the assertion before and after.
 - `get-test-timeline`: each commit of the pull request, its CI result, and the commit where CI turned green after the tests were changed.
 
 Each tool answers only for work items the signed-in person can see in Jira; an unknown key gets a plain "not found" answer.
@@ -213,7 +213,7 @@ The app adds a Rovo agent called **Proof of Done**. It uses the same three tools
 
 <p align="center"><img src="media/rovo-agent.png" alt="Rovo chat: @Proof of Done Is DEMO-2 really done? The agent answers that DEMO-2 is not done yet: in PR #2, test/cart.test.js line 19 replaced an exact assertion with a weaker one, with the assertion before and after." width="420"></p>
 
-1. Use a Jira site that has Rovo. Rovo is part of the Standard, Premium and Enterprise plans; free sites and the free developer sites do not include it. To try it for free, a Forge developer can create a demo site that includes Rovo with `forge site provision`, then install with `forge install --demo-site`.
+1. Use a Jira site that has Rovo. Rovo comes with the Jira Standard, Premium and Enterprise plans; free sites and free developer sites do not include it. To try it for free, a Forge developer can create a demo site that includes Rovo with `forge site provision`, then install with `forge install --demo-site`.
 2. Install Proof of Done and set up the DEMO project as in [Or try the demo first](#or-try-the-demo-first-2-minutes).
 3. In Jira, press **Ask Rovo** at the top right. Rovo chat opens on the side.
 4. Type `@Proof` and pick **Proof of Done** from the list (it is under **Agents**). You can also open it from Rovo chat → **Agents**.
