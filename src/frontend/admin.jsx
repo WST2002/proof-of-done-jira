@@ -261,6 +261,8 @@ function Admin() {
   const [reviewProjects, setReviewProjects] = useState("");
   const [hasToken, setHasToken] = useState(false);
   const [bbToken, setBbToken] = useState("");
+  // The fields keep what is typed themselves (a field that is fed its own value back can drop fast keystrokes); a new key empties the token fields after a save.
+  const [tokenRound, setTokenRound] = useState(0);
   const [hasBbToken, setHasBbToken] = useState(false);
   const [problems, setProblems] = useState([]);
   const [saved, setSaved] = useState(false);
@@ -292,6 +294,7 @@ function Admin() {
         setStored(now);
         setToken("");
         setBbToken("");
+        setTokenRound((n) => n + 1);
         setHasToken(r.hasToken);
         setHasBbToken(r.hasBitbucketToken);
       }
@@ -312,7 +315,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="repos">Repositories</Label>
-        <TextArea id="repos" minimumRows={4} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"e.g. acme/shop\ne.g. PAY=acme/payments"} />
+        <TextArea id="repos" minimumRows={4} defaultValue={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"e.g. acme/shop\ne.g. PAY=acme/payments"} />
         <HelperMessage>One repository per line: owner/name for GitHub, bitbucket:workspace/name for Bitbucket Cloud. A plain line is used for every project. To give one Jira project its own repository, write KEY=repository, for example PAY=acme/payments.</HelperMessage>
         {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only") && !p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
@@ -321,7 +324,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="skip">Label for work that needs no code</Label>
-        <Textfield id="skip" value={skipLabel} onChange={(e) => setSkipLabel(e.target.value)} placeholder="no-code" />
+        <Textfield id="skip" defaultValue={skipLabel} onChange={(e) => setSkipLabel(e.target.value)} placeholder="no-code" />
         <HelperMessage>Work items with this label (design, research, a meeting) can move to Done without a pull request. Leave it empty to check every work item.</HelperMessage>
         {problems.filter((p) => p.startsWith("The label")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
@@ -330,7 +333,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="warn">Warn only, do not block (optional)</Label>
-        <Textfield id="warn" value={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
+        <Textfield id="warn" defaultValue={warnProjects} onChange={(e) => setWarnProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
         <HelperMessage>Project keys where a failed check lets the work item reach Done and leaves a warning receipt with the reasons, instead of blocking. Good for a first few weeks; remove a project here to switch on blocking.</HelperMessage>
         {problems.filter((p) => p.startsWith("Warn only")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
@@ -339,7 +342,7 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="review">Review required when tests change (optional)</Label>
-        <Textfield id="review" value={reviewProjects} onChange={(e) => setReviewProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
+        <Textfield id="review" defaultValue={reviewProjects} onChange={(e) => setReviewProjects(e.target.value)} placeholder="e.g. SHOP, WEB" />
         <HelperMessage>Project keys where a pull request that changes a test needs an approval from someone other than its author before the work item can move to Done. The receipt names who approved it.</HelperMessage>
         {problems.filter((p) => p.startsWith("Review required")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
@@ -348,14 +351,14 @@ function Admin() {
 
       <Stack space="space.100">
         <Label labelFor="token">GitHub token (optional)</Label>
-        <Textfield id="token" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={hasToken ? "A token is saved. Type a new one to replace it." : "Paste a read-only token"} />
+        <Textfield id="token" key={`token-${tokenRound}`} type="password" onChange={(e) => setToken(e.target.value)} placeholder={hasToken ? "A token is saved. Type a new one to replace it." : "Paste a read-only token"} />
         <HelperMessage>Needed for private repositories, and recommended for public ones: without one, checks use the app's built-in read-only token for public repositories, shared by every site (GitHub allows only 60 requests an hour with no token at all). A fine-grained token with read-only access to the repositories is enough. It is stored encrypted and never shown again.</HelperMessage>
         <GithubAccess refresh={saved} />
       </Stack>
 
       <Stack space="space.100">
         <Label labelFor="bbtoken">Bitbucket token (optional)</Label>
-        <Textfield id="bbtoken" type="password" value={bbToken} onChange={(e) => setBbToken(e.target.value)} placeholder={hasBbToken ? "A token is saved. Type a new one to replace it." : "email:api-token or username:app-password"} />
+        <Textfield id="bbtoken" key={`bbtoken-${tokenRound}`} type="password" onChange={(e) => setBbToken(e.target.value)} placeholder={hasBbToken ? "A token is saved. Type a new one to replace it." : "email:api-token or username:app-password"} />
         <HelperMessage>Needed for private Bitbucket repositories. Read access to pull requests and repositories is enough. Stored encrypted and never shown again.</HelperMessage>
       </Stack>
 
