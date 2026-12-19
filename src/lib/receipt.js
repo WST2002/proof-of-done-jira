@@ -18,7 +18,8 @@ export function receipt(v, at = new Date()) {
   if (v.skipped) {
     content.push(para(txt(v.message)));
   } else {
-    content.push({
+    // Jira refuses a comment with an empty list, so a warn-only item with no pull request gets only the reason.
+    if (v.prs?.length) content.push({
       type: "bulletList",
       content: v.prs.map((pr) => item(
         link(`PR #${pr.number}`, pr.url),
