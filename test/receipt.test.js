@@ -69,3 +69,12 @@ test("a warn-mode receipt says Done was allowed and lists what would have blocke
   assert.doesNotMatch(t, /No test was weakened/);
   assert.doesNotMatch(t, /✅/);
 });
+
+test("a warn-only receipt with no pull request keeps the reason and has no empty list, which Jira would refuse", () => {
+  const doc = receipt({ done: true, warned: true, prs: [], warnings: [], message: "Warn only: Proof of Done would block this, but project PLAT is set to warn only, so Done is allowed.\nNot done yet:\n• No pull request mentions this work item. Put the key in the PR title or branch name." }, new Date("2026-12-19T09:00:00Z"));
+  const lists = (n) => (n.type === "bulletList" ? [n] : []).concat(...(n.content ?? []).map(lists));
+  assert.ok(lists(doc).every((l) => l.content.length > 0));
+  const t = text(doc);
+  assert.match(t, /warn-only mode/);
+  assert.match(t, /No pull request mentions this work item/);
+});

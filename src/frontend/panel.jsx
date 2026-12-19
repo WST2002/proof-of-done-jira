@@ -145,7 +145,7 @@ function Override({ onDone }) {
   return (
     <Stack space="space.075">
       <Text>Why is this work done anyway? Write at least 10 characters. The reason is posted on the work item with your name and listed on the project's Proof of Done dashboard. The work item can then move to Done; a new commit on the pull request ends the override.</Text>
-      <TextArea value={reason} onChange={(e) => setReason(e.target.value)} minimumRows={2} placeholder="For example: rounding change approved by finance, see FIN-12" />
+      <TextArea onChange={(e) => setReason(e.target.value)} minimumRows={2} placeholder="For example: rounding change approved by finance, see FIN-12" />
       <Inline space="space.100" shouldWrap>
         <Button appearance="warning" onClick={send} isDisabled={busy}>
           {busy ? "Saving…" : "Override with this reason"}
@@ -221,7 +221,8 @@ function Panel() {
 
   const head = headline(result, key);
   const tampering = result.problems?.find((p) => p.kind === "tampering");
-  const others = (result.problems ?? []).filter((p) => p.kind !== "tampering" && p.kind !== "no-pr");
+  // A warn-only item lists every reason here, also "no pull request", since nothing else on the panel says it.
+  const others = (result.problems ?? []).filter((p) => p.kind !== "tampering" && (result.warned || p.kind !== "no-pr"));
 
   return (
     <Stack space="space.150">
