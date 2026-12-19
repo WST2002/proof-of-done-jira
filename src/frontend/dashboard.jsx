@@ -56,7 +56,7 @@ function Dashboard() {
   const split = [
     { result: "Ready for Done", count: c.ready, color: COLORS.ready },
     { result: "Blocked now", count: c.blocked, color: COLORS.blocked },
-    { result: "Done by override", count: c.overridden, color: COLORS.overridden },
+    { result: "Let through by override", count: c.overridden, color: COLORS.overridden },
     { result: "Done in warn-only mode", count: c.warned ?? 0, color: COLORS.warned },
     { result: "No code needed", count: c.noCode, color: COLORS.noCode },
   ].filter((r) => r.count);
@@ -148,7 +148,7 @@ function Dashboard() {
       </Stack>
 
       <Stack space="space.100">
-        <Heading size="medium">Done by override</Heading>
+        <Heading size="medium">Let through by override</Heading>
         <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item"], ["who", "Who"], ["reason", "Reason"], ["when", "When"])}
