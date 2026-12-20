@@ -5,6 +5,9 @@ import { findTampering, isTestFile, isHeadsUp } from "./tamper.js";
 import { detail, isCount, says, step, why } from "./words.js";
 import { addsExactAssertion } from "./ai.js";
 
+/** How a tampering reason starts on the panel; the short flag text drops it. */
+export const TAMPER_LEAD_IN = "changes that can make checks pass without fixing anything: ";
+
 const NON_CODE = /\.(md|mdx|txt|rst|png|jpe?g|gif|svg|lock|css|scss|sass|less)$|(^|\/)(docs?|\.github|\.vscode)\/|(^|\/)\.(editorconfig|gitignore|gitattributes)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|LICENSE)$/i;
 // Recorded expected output (Jest/Vitest .snap files): part of the tests, not code that needs a test.
 const SNAPSHOT = /\.snap$|(^|\/)__snapshots__\//;
@@ -57,7 +60,7 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
     const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${detail(f) ? ` (${detail(f)})` : ""}`);
     const unlisted = Math.max(0, findings.length - MAX_FINDINGS);
     if (unlisted) listed.push(`and ${unlisted} more`);
-    add("tampering", `changes that can make checks pass without fixing anything: ${listed.join("; ")}.`);
+    add("tampering", `${TAMPER_LEAD_IN}${listed.join("; ")}.`);
     // The panel shows each change as before → after: the moment a reviewer sees why green is not proof.
     // Nearby changes share one restore patch: it is shown with the first of them, and the others point to it.
     const shown = new Set();

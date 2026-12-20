@@ -2,13 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { flagText } from "../src/lib/flag.js";
 
-const tamper = { kind: "tampering", text: "PR #2: test/cart.test.js:19 replaces an exact assertion with a weaker one (assert.ok(roundPrice(10.456));)." };
+const tamper = { kind: "tampering", text: "PR #2: changes that can make checks pass without fixing anything: test/cart.test.js:19 replaces an exact assertion with a weaker one (assert.ok(roundPrice(10.456));)." };
 
 test("the refused-move flag names the first reason and fits Jira's small flag", () => {
   const t = flagText({ done: false, skipLabel: "no-code", problems: [tamper], message: "Not done yet:\n• long\nFix these, then try again." });
   assert.match(t, /^Not done yet: PR #2: test\/cart\.test\.js:19 replaces an exact assertion/);
   assert.match(t, /Proof of Done on the work item/);
   assert.doesNotMatch(t, /Fix these/);
+  assert.doesNotMatch(t, /…|without fixing anything/, "the real DEMO-2 reason is shown whole, without the long lead-in");
+  assert.match(t, /assert\.ok\(roundPrice\(10\.456\)\);\)/);
   assert.ok(t.length <= 240, `${t.length} characters`);
 });
 
