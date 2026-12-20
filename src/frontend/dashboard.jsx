@@ -26,7 +26,7 @@ function Tile({ value, label, tag, appearance }) {
 }
 
 // Tiles grow to share each row evenly, so they line up on phones as well as on wide screens.
-const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.600", flexGrow: "1", flexBasis: "0" });
+const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.600", flexGrow: "1" });
 const SCROLL = xcss({ overflowX: "auto", width: "100%" });
 // The catches card grows into the rest of the row, so it ends where the tiles above end.
 const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", flexGrow: "1", minWidth: "size.1000" });

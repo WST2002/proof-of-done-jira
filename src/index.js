@@ -10,7 +10,7 @@ import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateErro
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { flagText } from "./lib/flag.js";
-import { readFailure } from "./lib/outage.js";
+import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
@@ -52,7 +52,8 @@ async function issueFields(key) {
 // The result is saved on the work item, so a workflow condition can hide Done while the last check failed,
 // and the project dashboard can list every block, catch and override.
 async function remember(key, v) {
-  // A failed read (GitHub down, say) is not a result: keep the last real one, so the dashboard does not lose its catches.
+  // An outage (GitHub down, say) is not a result: keep the last real one, so the dashboard does not lose its catches.
+  // A 404, a rate limit or a change too large to read is a real block and is saved.
   if (v.readFailed) return v;
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, {
     method: "PUT",
@@ -89,7 +90,7 @@ async function strictEvaluate(key) {
     const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
     return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
   } catch (e) {
-    return { done: false, repo, prs: [], problems: [], readFailed: true, message: readFailure(hostOf(repo), e) };
+    return { done: false, repo, prs: [], problems: [], readFailed: isOutage(e), message: readFailure(hostOf(repo), e) };
   }
 }
 
@@ -316,9 +317,16 @@ resolver.define("timeline", async ({ payload, context }) => {
 resolver.define("overview", admin(async () => {
   try {
     // Same counting as each project's dashboard, so the two pages show the same numbers.
-    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 10);
+    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
     const { config } = await settings();
-    return { ok: true, projects: byProject(issues, (project) => Boolean(repoFor(config, `${project}-1`))) };
+    // Each project's dashboard reads its 100 most recently updated work items, so only those count here too.
+    const seen = new Map();
+    const newest = issues.filter((i) => {
+      const p = i.key.split("-")[0];
+      seen.set(p, (seen.get(p) ?? 0) + 1);
+      return seen.get(p) <= 100;
+    });
+    return { ok: true, projects: byProject(newest, (project) => Boolean(repoFor(config, `${project}-1`))) };
   } catch (e) {
     return { ok: false, message: e.message };
   }
