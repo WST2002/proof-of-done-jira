@@ -24,8 +24,10 @@ githubTest("a key that appears nowhere finds no PR", async () => {
 });
 
 githubTest("finds a PR whose key is only in the branch name, not the title", async () => {
-  const prs = await linkedPullRequests({ fetch, token: process.env.GITHUB_TOKEN, repo: "WST2002/proof-of-done-jira", key: "POD-9" });
-  assert.ok(prs.some((p) => p.number === 8), `PR #8 (branch pod-9-readme-wording) not found in ${prs.map((p) => p.number)}`);
+  // Branch names are read only for the 100 most recently updated pull requests (search does not cover them),
+  // so the example must be one of those: PR #43 has POD-49 in its branch, not in its title.
+  const prs = await linkedPullRequests({ fetch, token: process.env.GITHUB_TOKEN, repo: "WST2002/proof-of-done-jira", key: "POD-49" });
+  assert.ok(prs.some((p) => p.number === 43), `PR #43 (branch POD-49-readme-trust) not found in ${prs.map((p) => p.number)}`);
 });
 
 githubTest("a similar key does not pull in the wrong PR", async () => {
