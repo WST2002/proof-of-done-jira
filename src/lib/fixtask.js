@@ -11,6 +11,9 @@ const item = (...content) => ({ type: "listItem", content: [para(...content)] })
 const list = (items) => ({ type: "bulletList", content: items });
 const diffBlock = (text) => ({ type: "codeBlock", attrs: { language: "bash" }, content: [txt(text)] });
 
+// Before, After and the reason each on their own line, as in the panel.
+const BR = { type: "hardBreak" };
+
 /** Summary and description (Atlassian Document Format) of the fix task for blocked work item `key`. */
 export function fixTask(key, v) {
   const problems = v.problems ?? [];
@@ -27,10 +30,10 @@ export function fixTask(key, v) {
     content.push(list((p.evidence ?? []).map((e) => item(
       bold(`${e.file}${e.line ? `:${e.line}` : ""}`),
       txt(` ${e.says}.`),
-      ...(e.before ? [txt(" Before: "), code(e.before)] : []),
-      ...(e.after ? [txt(e.before ? " After: " : " "), code(e.after)] : []),
+      ...(e.before ? [BR, txt("Before: "), code(e.before)] : []),
+      ...(e.after ? [BR, txt(e.before ? "After: " : ""), code(e.after)] : []),
       ...(e.removed ? [txt(" Removed: "), ...e.removed.flatMap((x, i) => [...(i ? [txt(", ")] : []), code(x)]), ...(e.more ? [txt(` and ${e.more} more`)] : []), txt(".")] : []),
-      ...(e.why ? [txt(` ${e.why}`)] : []),
+      ...(e.why ? [BR, txt(e.why)] : []),
       ...(e.step ? [txt(` ${e.step}`)] : []),
     ))));
     // The exact checks to put back, as a patch on the pull request's version of each file.
