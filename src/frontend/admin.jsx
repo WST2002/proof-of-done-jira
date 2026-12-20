@@ -165,8 +165,10 @@ function Overview() {
 function GithubAccess({ refresh }) {
   const [a, setA] = useState(null);
   useEffect(() => {
-    invoke("githubAccess").then(setA).catch(() => setA(null));
+    invoke("githubAccess").then(setA).catch(() => setA(false));
   }, [refresh]);
+  // Holds the line while it loads, so the Save button below does not move under the pointer.
+  if (a === null) return <HelperMessage>Checking GitHub access…</HelperMessage>;
   if (!a) return null;
   return a.source === "none" ? (
     <SectionMessage appearance="warning" title="GitHub: no working token">
@@ -184,15 +186,12 @@ const DEMO_STEPS = [
   ["applySetup", "Turning on the check (3 of 3)"],
 ];
 
-function Demo({ onReady }) {
-  const [state, setState] = useState(null);
+// `initial` is read together with the settings, so the page appears once and nothing jumps down while you type.
+function Demo({ initial, onReady }) {
+  const [state, setState] = useState(initial);
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
   const [made, setMade] = useState(false);
-
-  useEffect(() => {
-    invoke("demoState").then((r) => setState(r.ok ? r.state : "none")).catch(() => setState("none"));
-  }, []);
 
   const create = async () => {
     setError(null);
@@ -212,12 +211,11 @@ function Demo({ onReady }) {
     onReady();
   };
 
-  if (!state) return <Loading label="Looking for the demo project" />;
   if (state === "ready") {
     return (
       <SectionMessage appearance={made ? "success" : "discovery"} title={made ? "The demo project is ready" : "Try it on the demo project"}>
         <Stack space="space.050">
-          <Text>{`Open a work item, look at Proof of Done in its right column, then move it to Done. DEMO reads a public demo repository, so Repositories below can stay empty.${made ? "" : " Step 2 shows whether the check is still on for DEMO."}`}</Text>
+          <Text>{`Open a work item, look at Proof of Done in its right column (under Apps), then move it to Done. DEMO reads a public demo repository, so Repositories below can stay empty.${made ? "" : " Step 2 shows whether the check is still on for DEMO."}`}</Text>
           {DEMO_ITEMS.map((item, i) => (
             <Text key={item.summary}>
               <Link href={`/browse/${DEMO_KEY}-${i + 1}`} openNewTab>{`${DEMO_KEY}-${i + 1}`}</Link>
@@ -254,6 +252,7 @@ function Demo({ onReady }) {
 
 function Admin() {
   const [repos, setRepos] = useState(null);
+  const [demoState, setDemoState] = useState(null);
   const [demoMade, setDemoMade] = useState(false);
   const [token, setToken] = useState("");
   const [skipLabel, setSkipLabel] = useState("");
@@ -272,6 +271,7 @@ function Admin() {
   const unsaved = now !== stored || Boolean(token || bbToken);
 
   useEffect(() => {
+    invoke("demoState").then((r) => setDemoState(r.ok ? r.state : "none")).catch(() => setDemoState("none"));
     invoke("getSettings").then((s) => {
       setStored(JSON.stringify([s.repos, s.skipLabel, s.warnProjects ?? "", s.reviewProjects ?? ""]));
       setRepos(s.repos);
@@ -305,12 +305,12 @@ function Admin() {
     }
   };
 
-  if (repos === null) return <Loading label="Loading settings" />;
+  if (repos === null || demoState === null) return <Loading label="Loading settings" />;
 
   return (
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
-      <Demo onReady={() => setDemoMade(true)} />
+      <Demo initial={demoState} onReady={() => setDemoMade(true)} />
       <Strong>Step 1: Connect your repositories</Strong>
 
       <Stack space="space.100">
