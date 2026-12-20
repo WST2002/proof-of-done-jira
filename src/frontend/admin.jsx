@@ -176,7 +176,7 @@ function Overview() {
         o.projects.map((p) => (
           <Text key={p.project}>
             <Strong>{p.project}</Strong>
-            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}`}
+            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}${p.noCode ? ` · ${p.noCode} no code` : ""}`}
           </Text>
         ))
       ) : (
