@@ -1,7 +1,8 @@
 // Project page: one place for a team lead to see what Proof of Done blocked, which test shortcuts it caught,
 // and who overrode a block and why. It reads the result each check saved on the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Spinner, Stack, Strong, Text, User } from "@forge/react";
+import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Stack, Strong, Text, User } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 
 const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) : "");
@@ -49,7 +50,7 @@ function Dashboard() {
     load();
   }, []);
 
-  if (!d) return <Spinner label="Reading the checks of this project" />;
+  if (!d) return <Loading label="Reading the checks of this project" />;
   if (!d.ok) return <SectionMessage appearance="error" title="Could not show the dashboard"><Text>{d.message}</Text></SectionMessage>;
   const c = d.counts;
 

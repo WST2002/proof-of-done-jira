@@ -1,6 +1,7 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Select, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Select, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
 
@@ -83,7 +84,7 @@ function Setup({ refresh }) {
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
-      {busy ? <Spinner label="Reading the workflow" /> : null}
+      {busy ? <Loading label="Reading the workflow" /> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
@@ -140,7 +141,7 @@ function Overview() {
   useEffect(() => {
     invoke("overview").then(setO).catch((e) => setO({ ok: false, message: e.message }));
   }, []);
-  if (!o) return <Spinner label="Counting the checks" />;
+  if (!o) return <Loading label="Counting the checks" />;
   if (!o.ok) return null;
   return (
     <Stack space="space.100">
@@ -211,7 +212,7 @@ function Demo({ onReady }) {
     onReady();
   };
 
-  if (!state) return <Spinner label="Looking for the demo project" />;
+  if (!state) return <Loading label="Looking for the demo project" />;
   if (state === "ready") {
     return (
       <SectionMessage appearance={made ? "success" : "discovery"} title={made ? "The demo project is ready" : "Try it on the demo project"}>
@@ -242,8 +243,7 @@ function Demo({ onReady }) {
           <Button appearance="primary" onClick={create} isDisabled={Boolean(step)}>
             {state === "partial" ? "Finish the demo project" : "Create the demo project"}
           </Button>
-          {step ? <Spinner label={step} /> : null}
-          {step ? <Text>{step}</Text> : null}
+          {step ? <Loading label={step} /> : null}
         </Inline>
         {error ? <ErrorMessage>{`The demo project is not finished: ${error}`}</ErrorMessage> : null}
         {/trash/.test(error ?? "") ? <Link href="/jira/settings/projects/trash" openNewTab>Open the trash</Link> : null}
@@ -305,7 +305,7 @@ function Admin() {
     }
   };
 
-  if (repos === null) return <Spinner label="Loading settings" />;
+  if (repos === null) return <Loading label="Loading settings" />;
 
   return (
     <Stack space="space.300">

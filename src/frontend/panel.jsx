@@ -1,6 +1,7 @@
 // Work item panel: the same check the Done transition runs, shown before anyone tries to move the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
+import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { applyCommand } from "../lib/apply.js";
 
@@ -100,7 +101,7 @@ function Timeline({ number }) {
     }
   };
   if (!open) return <Button appearance="subtle" onClick={load}>Show test timeline</Button>;
-  if (!t) return <Spinner label="Reading each commit" />;
+  if (!t) return <Loading label="Reading each commit" />;
   if (!t.ok) return <Text>{t.message}</Text>;
   return (
     <Stack space="space.075">
@@ -218,7 +219,7 @@ function Panel() {
     run();
   }, []);
 
-  if (busy && !result) return <Spinner label="Checking the linked pull requests" />;
+  if (busy && !result) return <Loading label="Checking the linked pull requests" />;
 
   const head = headline(result, key);
   const tampering = result.problems?.find((p) => p.kind === "tampering");
