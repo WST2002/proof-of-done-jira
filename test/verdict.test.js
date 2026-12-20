@@ -191,7 +191,7 @@ test("a lint suppression in app code and a feature removed with its tests are he
   assert.deepEqual(v.problems, []);
   assert.match(v.message, /Heads-up \(not blocking\)/);
   assert.match(v.message, /test\/banner\.test\.js deletes a test file together with the code it tested\./);
-  assert.match(v.message, /src\/cart\.js:1 turns off a lint or type check that does not guard a test \(/);
+  assert.match(v.message, /src\/cart\.js:1 turns off a lint or type check that does not guard a test: “/);
 });
 
 test("with no label set up, the block message does not offer one", () => {

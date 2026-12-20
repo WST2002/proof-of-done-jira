@@ -5,6 +5,13 @@ import { findTampering, isTestFile, isHeadsUp } from "./tamper.js";
 import { detail, isCount, says, step, why } from "./words.js";
 import { addsExactAssertion } from "./ai.js";
 
+// A code line goes in quotes after a colon: in brackets, a line that itself ends in "(" or ")" read as broken.
+function quotedDetail(f) {
+  const d = detail(f);
+  if (!d) return "";
+  return f.items ? ` (${d})` : `: “${d.trim()}”`;
+}
+
 /** How a tampering reason starts on the panel; the short flag text drops it. */
 export const TAMPER_LEAD_IN = "changes that can make checks pass without fixing anything: ";
 
@@ -54,10 +61,10 @@ function prProblems(pr, warnings, { reviewRequired = false } = {}) {
   if (snaps.length && !code.length) warn(`${snaps.slice(0, 3).join(", ")} re-records the expected output but no code changed, so check the new snapshot is right.`);
 
   const all = findTampering(pr.diff ?? "");
-  for (const f of all.filter(isHeadsUp)) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${detail(f) ? ` (${detail(f)})` : ""}.`);
+  for (const f of all.filter(isHeadsUp)) warn(`${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${quotedDetail(f)}.`);
   const findings = all.filter((x) => !isHeadsUp(x));
   if (findings.length) {
-    const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${detail(f) ? ` (${detail(f)})` : ""}`);
+    const listed = findings.slice(0, MAX_FINDINGS).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${says(f)}${quotedDetail(f)}`);
     const unlisted = Math.max(0, findings.length - MAX_FINDINGS);
     if (unlisted) listed.push(`and ${unlisted} more`);
     add("tampering", `${TAMPER_LEAD_IN}${listed.join("; ")}.`);

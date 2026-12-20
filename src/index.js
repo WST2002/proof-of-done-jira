@@ -10,6 +10,7 @@ import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateErro
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { flagText } from "./lib/flag.js";
+import { readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
@@ -51,6 +52,8 @@ async function issueFields(key) {
 // The result is saved on the work item, so a workflow condition can hide Done while the last check failed,
 // and the project dashboard can list every block, catch and override.
 async function remember(key, v) {
+  // A failed read (GitHub down, say) is not a result: keep the last real one, so the dashboard does not lose its catches.
+  if (v.readFailed) return v;
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -86,7 +89,7 @@ async function strictEvaluate(key) {
     const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
     return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
   } catch (e) {
-    return { done: false, repo, prs: [], problems: [], message: `Could not check ${hostOf(repo)}, so Done is blocked for now: ${e.message}` };
+    return { done: false, repo, prs: [], problems: [], readFailed: true, message: readFailure(hostOf(repo), e) };
   }
 }
 
