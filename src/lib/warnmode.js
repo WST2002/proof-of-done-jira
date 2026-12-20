@@ -29,10 +29,11 @@ export const formatWarnProjects = (projects) => (projects ?? []).join(", ");
 export function applyWarnMode(v, key, warnProjects) {
   if (v.done || !inProjects(key, warnProjects)) return v;
   const project = String(key).split("-")[0].toUpperCase();
+  // "Not done yet" next to "moved to Done" read as a contradiction, so the reasons get their own heading.
   return {
     ...v,
     done: true,
     warned: true,
-    message: `Warn only: Proof of Done would block this, but project ${project} is set to warn only, so Done is allowed.\n${v.message}`,
+    message: `Warn only: Proof of Done would block this, but project ${project} is set to warn only, so Done is allowed.\n${v.message.replace(/^Not done yet:/, "Why it would be blocked:")}`,
   };
 }

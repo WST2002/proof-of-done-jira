@@ -30,6 +30,19 @@ function TryIt({ project }) {
 }
 
 // Preview, then apply: turns the check on or off for the chosen project's transitions into Done.
+// Numbered, one action per line: as one paragraph the steps were easy to lose, and step 5 names the right rule
+// because "Proof of Done (hide Done while the last check failed)" is listed first among all rules.
+const TEAM_STEPS = [
+  "Add the project's repository in Step 1 above, if it is not there yet.",
+  "Open the project's Space settings: the ••• menu next to its name (Project settings on older sites).",
+  "Work types → pick a work type → Edit workflow.",
+  "Press Add Rule and open the Validate details tab.",
+  "Choose Proof of Done → Select (not \"Proof of Done (hide Done…)\", which is a different rule).",
+  "Pick a transition into Done and press Add. Repeat for every transition that ends in Done.",
+  "Press Update workflow and Save. If Jira asks which work types to use it for, keep them all.",
+  "If other work types use a different workflow, repeat steps 3 to 7 for it.",
+];
+
 function Setup({ refresh }) {
   const [projects, setProjects] = useState(null);
   const [project, setProject] = useState(null);
@@ -38,6 +51,8 @@ function Setup({ refresh }) {
   const [busy, setBusy] = useState(false);
   const [hideDone, setHideDone] = useState(false);
   const [off, setOff] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [turnedOff, setTurnedOff] = useState("");
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
@@ -46,6 +61,7 @@ function Setup({ refresh }) {
   // hide left out: show the project as it is now.
   const look = async (key, { hide, turnOff = false } = {}) => {
     setProject(key);
+    setTurnedOff("");
     setOff(turnOff);
     setPreview(null);
     setProblem("");
@@ -62,6 +78,7 @@ function Setup({ refresh }) {
   };
   const apply = async () => {
     setBusy(true);
+    setApplying(true);
     let failed = "";
     try {
       const r = await invoke("applySetup", { projectKey: project, hideDone, off });
@@ -69,8 +86,12 @@ function Setup({ refresh }) {
     } catch (e) {
       failed = e.message;
     }
+    const name = preview?.project ?? project;
     await look(project);
+    setApplying(false);
     setProblem(failed);
+    // Without this, turning it off ended with the "Nothing changes until you press Apply" box and no word that it worked.
+    if (off && !failed) setTurnedOff(name);
   };
 
   const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
@@ -84,12 +105,16 @@ function Setup({ refresh }) {
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
-      {busy ? <Loading label="Reading the workflow" /> : null}
+      {busy ? <Loading label={applying ? (off ? "Turning it off" : "Turning it on") : "Reading the workflow"} /> : null}
+      {turnedOff ? <SectionMessage appearance="success" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
         <SectionMessage appearance="information" title="Team-managed project">
-          <Text>In this project, first add its repository in Step 1, then add the check by hand: open its Space settings (in the ••• menu next to its name; Project settings on older sites) → Work types → pick a work type → Edit workflow. Press Add Rule, open the Validate details tab → Proof of Done → Select, choose a transition into Done and press Add. Do this for every transition that ends in Done. Then press Update workflow and Save; if Jira asks which work types to use the workflow for, keep them all. If your work types have different workflows, do this for each one.</Text>
+          <Stack space="space.050">
+            <Text>Jira lets apps change only company-managed workflows, so here the check is added by hand, once per workflow:</Text>
+            {TEAM_STEPS.map((t, i) => <Text key={t}>{`${i + 1}. ${t}`}</Text>)}
+          </Stack>
         </SectionMessage>
       ) : null}
       {company && !plans.length && !preview.locked.length ? (
@@ -135,7 +160,7 @@ function Setup({ refresh }) {
   );
 }
 
-// At a glance: what Proof of Done did in each project over the last 30 days. Details are on each project's Proof of Done page.
+// At a glance: what Proof of Done did in each project, counted like each project's dashboard. Details are on each project's Proof of Done page.
 function Overview() {
   const [o, setO] = useState(null);
   useEffect(() => {
@@ -145,7 +170,7 @@ function Overview() {
   if (!o.ok) return null;
   return (
     <Stack space="space.100">
-      <Heading size="small">At a glance (last 30 days)</Heading>
+      <Heading size="small">At a glance</Heading>
       {o.projects.length ? (
         o.projects.map((p) => (
           <Text key={p.project}>
@@ -154,7 +179,7 @@ function Overview() {
           </Text>
         ))
       ) : (
-        <Text>No work item was checked in the last 30 days yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
+        <Text>No work item was checked yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
       )}
       <HelperMessage>Every block, catch and override of a project: open the project, then its Proof of Done dashboard tab (under More if the tabs are full).</HelperMessage>
     </Stack>
@@ -379,7 +404,9 @@ function Admin() {
       ) : unsaved && !busy ? (
         <Text>You have changes that are not saved yet.</Text>
       ) : saved ? (
-        <SectionMessage appearance="success" title="Saved" />
+        <SectionMessage appearance="success" title="Saved">
+          <Text>The next check uses these settings. To check a project, turn it on in Step 2 below.</Text>
+        </SectionMessage>
       ) : null}
 
       <Setup refresh={demoMade} />

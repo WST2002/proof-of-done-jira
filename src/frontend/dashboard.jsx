@@ -58,9 +58,9 @@ function Dashboard() {
   const split = [
     { result: "Ready for Done", count: c.ready, color: COLORS.ready },
     { result: "Blocked now", count: c.blocked, color: COLORS.blocked },
-    { result: "Let through by override", count: c.overridden, color: COLORS.overridden },
-    { result: "Done in warn-only mode", count: c.warned ?? 0, color: COLORS.warned },
-    { result: "No code needed", count: c.noCode, color: COLORS.noCode },
+    { result: "Overridden", count: c.overridden, color: COLORS.overridden },
+    { result: "Warn only", count: c.warned ?? 0, color: COLORS.warned },
+    { result: "No code", count: c.noCode, color: COLORS.noCode },
   ].filter((r) => r.count);
   const latest = d.caught.flatMap((x) => x.caught.map((e) => ({ ...e, key: x.key }))).slice(0, 5);
 
@@ -78,6 +78,7 @@ function Dashboard() {
         <Tile value={c.caught} label="tests changed to pass" tag="Caught" appearance="moved" />
         <Tile value={c.overridden} label="let through with a reason" tag="Override" appearance="inprogress" />
         {c.warned ? <Tile value={c.warned} label="would be blocked, warn only" tag="Warn only" appearance="moved" /> : null}
+        {c.noCode ? <Tile value={c.noCode} label="done with the no-code label" tag="No code" appearance="default" /> : null}
       </Inline>
 
       <Inline space="space.200" shouldWrap alignBlock="stretch">

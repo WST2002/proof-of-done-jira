@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { receipt, afterDoneNote, overrideNote } from "../src/lib/receipt.js";
+import { applyWarnMode } from "../src/lib/warnmode.js";
 
 const text = (doc) => JSON.stringify(doc);
 
@@ -77,4 +78,11 @@ test("a warn-only receipt with no pull request keeps the reason and has no empty
   const t = text(doc);
   assert.match(t, /warn-only mode/);
   assert.match(t, /No pull request mentions this work item/);
+});
+
+test("a warn-only receipt does not say 'Not done yet' right under 'moved to Done'", () => {
+  const v = applyWarnMode({ done: false, prs: [], warnings: [], problems: [{ kind: "no-pr", text: "No pull request mentions PLAT-7." }], message: "Not done yet:\n• No pull request mentions PLAT-7." }, "PLAT-7", ["PLAT"]);
+  const t = JSON.stringify(receipt(v));
+  assert.doesNotMatch(t, /Not done yet/);
+  assert.match(t, /Why it would be blocked:/);
 });

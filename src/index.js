@@ -276,7 +276,8 @@ resolver.define("dashboard", async ({ context }) => {
   try {
     const issues = await recentIssues("asUser", `project = "${project}" ORDER BY updated DESC`);
     const { config } = await settings();
-    return { ok: true, project, repo: repoFor(config, `${project}-1`), shown: issues.length, ...summarize(issues) };
+    const repo = repoFor(config, `${project}-1`);
+    return { ok: true, project, repo, shown: issues.length, ...summarize(issues, { configured: Boolean(repo) }) };
   } catch (e) {
     return { ok: false, message: `Could not read the work items: ${e.message}` };
   }
@@ -304,9 +305,10 @@ resolver.define("timeline", async ({ payload, context }) => {
 
 resolver.define("overview", admin(async () => {
   try {
-    const since = Date.now() - 30 * 24 * 3600 * 1000;
+    // Same counting as each project's dashboard, so the two pages show the same numbers.
     const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 10);
-    return { ok: true, projects: byProject(issues.filter((i) => i.record?.checkedAt && Date.parse(i.record.checkedAt) >= since)) };
+    const { config } = await settings();
+    return { ok: true, projects: byProject(issues, (project) => Boolean(repoFor(config, `${project}-1`))) };
   } catch (e) {
     return { ok: false, message: e.message };
   }
