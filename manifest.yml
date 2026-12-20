@@ -25,7 +25,7 @@ modules:
         function: resolver
       render: native
       title: Proof of Done
-      label: Can it move to Done?
+      label: Done check
       icon: resource:icons;icon.svg
   jira:projectPage:
     - key: proof-of-done-dashboard
