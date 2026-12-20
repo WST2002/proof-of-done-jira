@@ -16,6 +16,9 @@ const at = (iso) => {
   return d.getTimezoneOffset() ? `${local} (${utc(d)}\u00a0UTC)` : local;
 };
 
+// The restored test may fail because of a real bug, or because the work item changed the behaviour on purpose.
+const RESTORE_ADVICE = "If the restored test now fails, decide which is right. If the work item changed this behaviour on purpose, update the expected value in the test; otherwise fix the code. Never loosen or skip the check.";
+
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
   if (result.failed || (!result.done && result.repo && !result.problems?.length)) return { appearance: "warning", title: "Could not check, so Done stays blocked", body: result.message };
@@ -74,7 +77,7 @@ function Evidence({ items, url }) {
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
                 <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} />
-                <Text>{e.kind === "skipped" ? "If the test now fails, that is the real bug: fix the code, not the test." : "If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check."}</Text>
+                <Text>{RESTORE_ADVICE}</Text>
               </Stack>
             ) : null}
             {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
@@ -218,7 +221,7 @@ function Panel() {
     try {
       const next = await invoke("check");
       setResult(next);
-      if (before) setRechecked(verdictOf(next) === verdictOf(before) ? `Checked again: still "${verdictOf(next)}".` : `Checked again: now "${verdictOf(next)}".`);
+      if (before) setRechecked(verdictOf(next) === verdictOf(before) ? `Checked again: still "${verdictOf(next)}". Only merged pull requests count, not local changes.` : `Checked again: now "${verdictOf(next)}".`);
     } catch (e) {
       setResult({ failed: true, done: false, problems: [], message: `The check did not finish (${e.message}).` });
     } finally {
