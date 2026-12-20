@@ -107,7 +107,7 @@ function Setup({ refresh }) {
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
       {busy ? <Loading label={applying || "Reading the workflow"} /> : null}
-      {turnedOff ? <SectionMessage appearance="success" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
+      {turnedOff ? <SectionMessage appearance="information" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
