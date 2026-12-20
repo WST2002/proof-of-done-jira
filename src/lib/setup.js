@@ -15,10 +15,14 @@ function change(list, rule, wanted) {
  * workflow and statuses from POST /rest/api/3/workflows; validator/condition are this app's rules from /workflows/capabilities.
  * on: false takes the check off. hideDone left out keeps hiding Done as it is now.
  */
+export const NOT_FINISHED = /declin|cancel|reject|won.?t|duplicate|abandon|obsolete/i;
+
 export function planSetup({ workflow, statuses, validator, condition, on = true, hideDone }) {
   const doneRefs = new Set(statuses.filter((s) => s.statusCategory === "DONE").map((s) => s.statusReference));
   const nameOf = (ref) => statuses.find((s) => s.statusReference === ref)?.name ?? ref;
-  const toDone = workflow.transitions.filter((t) => doneRefs.has(t.toStatusReference));
+  // A "done" status that ends work without finishing it (Declined, Cancelled, Won't do) needs no merged pull request.
+  const notFinished = (t) => NOT_FINISHED.test(t.name) || NOT_FINISHED.test(nameOf(t.toStatusReference));
+  const toDone = workflow.transitions.filter((t) => doneRefs.has(t.toStatusReference) && !(on && notFinished(t)));
   const hidesDone = toDone.some((t) => (t.conditions?.conditions ?? []).some(isOurs(condition)));
   const hasCheck = hidesDone || toDone.some((t) => (t.validators ?? []).some(isOurs(validator)));
   const hide = on && (hideDone ?? hidesDone);

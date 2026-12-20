@@ -139,7 +139,7 @@ function Override({ onDone }) {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!open) return <Inline><Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override (admins)</Button></Inline>;
+  if (!open) return <Inline><Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override</Button></Inline>;
   const send = async () => {
     setBusy(true);
     try {
