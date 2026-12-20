@@ -7,7 +7,7 @@ export const DEMO_ITEMS = [
   { summary: "Apply a 10% discount", shows: "An honest pull request: it moves to Done and gets an audit receipt." },
   { summary: "Round prices down", shows: "Its pull request loosened a test, so Done is blocked." },
   { summary: "Change free shipping rule", shows: "Its pull request skipped a test, so Done is blocked." },
-  { summary: "Change the tax rate", shows: "CI failed, then a test was loosened and CI turned green. Show test timeline points at that commit." },
+  { summary: "Change the tax rate", shows: "CI failed, then a test was loosened and CI turned green. Press Show test timeline to see that commit." },
 ];
 
 /** What is left to create. `issues` are the project's first work items, oldest first; a project with other work in it is never touched. */

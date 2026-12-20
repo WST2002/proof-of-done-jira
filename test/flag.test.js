@@ -42,3 +42,9 @@ test("a skipped test is quoted as the call, without the open callback", () => {
   assert.match(t, /test\.skip\("free shipping from 100"\)/);
   assert.doesNotMatch(t, /=>|\{/);
 });
+
+test("with the key, the flag names the work item, since a board flag does not say which card it is about", () => {
+  const t = flagText({ done: false, problems: [{ kind: "tampering", text: "PR #3: test/cart.test.js:13 turns a test off." }], message: "" }, "DEMO-3");
+  assert.match(t, /^DEMO-3 is not done yet: PR #3/);
+  assert.match(t, /Details: open DEMO-3, Proof of Done under Apps\.$/);
+});

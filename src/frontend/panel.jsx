@@ -188,7 +188,7 @@ function FixTask() {
           <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
           <Link href={`/browse/${state.key}`}>{state.key}</Link>
         </Inline>
-        <Text>It has the evidence and the steps to close it.</Text>
+        <Text>It has the evidence and the steps to close it. Reload the page to see it under Subtasks.</Text>
       </Stack>
     );
   }

@@ -96,7 +96,7 @@ async function strictEvaluate(key) {
 
 export async function validate({ issue }) {
   const v = await check(issue.key);
-  return { result: v.done, errorMessage: flagText(v) };
+  return { result: v.done, errorMessage: flagText(v, issue.key) };
 }
 
 // When a work item moves to Done, leave the evidence behind "done" as a comment, so it stays with the work item.
