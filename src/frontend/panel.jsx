@@ -5,7 +5,8 @@ import { invoke } from "@forge/bridge";
 import { applyCommand } from "../lib/apply.js";
 
 const CHECK_STATE = (c) => (c.conclusion === "success" ? "success" : c.status !== "completed" ? "inprogress" : c.conclusion === "skipped" || c.conclusion === "neutral" ? "default" : "removed");
-const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : "");
+// With the time zone named, so the panel time is easy to match with the receipt (which is in UTC).
+const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZoneName: "short" }) : "");
 
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
