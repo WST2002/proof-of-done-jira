@@ -250,9 +250,18 @@ resolver.define("fixTask", async ({ context }) => {
 // The project dashboard and the settings page read the saved check of the most recently updated work items.
 // The search runs as the viewer, so nobody sees a work item Jira would hide from them.
 const PROPERTIES = ["proof-of-done"];
-async function recentIssues(as, jql) {
-  const res = await jiraAs(as, route`/rest/api/3/search/jql`, { method: "POST", body: JSON.stringify({ jql, maxResults: 100, fields: ["summary", "status"], properties: PROPERTIES }) });
-  return (res.issues ?? []).map((i) => ({
+// Reads up to `pages` pages of 100: the site-wide overview needs more than one page on a busy site,
+// or the projects further down the list would show fewer checks than their own dashboard.
+async function recentIssues(as, jql, pages = 1) {
+  const issues = [];
+  let nextPageToken;
+  for (let page = 0; page < pages; page++) {
+    const res = await jiraAs(as, route`/rest/api/3/search/jql`, { method: "POST", body: JSON.stringify({ jql, maxResults: 100, fields: ["summary", "status"], properties: PROPERTIES, ...(nextPageToken ? { nextPageToken } : {}) }) });
+    issues.push(...(res.issues ?? []));
+    nextPageToken = res.nextPageToken;
+    if (!nextPageToken) break;
+  }
+  return issues.map((i) => ({
     key: i.key,
     summary: i.fields?.summary ?? "",
     status: i.fields?.status?.name ?? "",
@@ -296,7 +305,7 @@ resolver.define("timeline", async ({ payload, context }) => {
 resolver.define("overview", admin(async () => {
   try {
     const since = Date.now() - 30 * 24 * 3600 * 1000;
-    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC");
+    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 10);
     return { ok: true, projects: byProject(issues.filter((i) => i.record?.checkedAt && Date.parse(i.record.checkedAt) >= since)) };
   } catch (e) {
     return { ok: false, message: e.message };

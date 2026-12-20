@@ -1,6 +1,6 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Select, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, SectionMessage, Select, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
 import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
@@ -80,7 +80,7 @@ function Setup({ refresh }) {
   const isOn = company && plans.length > 0 && !changing.length && !off;
   return (
     <Stack space="space.150">
-      <Strong>Step 2: Turn it on for a project</Strong>
+      <Heading size="small">Step 2: Turn it on for a project</Heading>
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
@@ -145,7 +145,7 @@ function Overview() {
   if (!o.ok) return null;
   return (
     <Stack space="space.100">
-      <Strong>At a glance (last 30 days)</Strong>
+      <Heading size="small">At a glance (last 30 days)</Heading>
       {o.projects.length ? (
         o.projects.map((p) => (
           <Text key={p.project}>
@@ -311,7 +311,7 @@ function Admin() {
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
       <Demo initial={demoState} onReady={() => setDemoMade(true)} />
-      <Strong>Step 1: Connect your repositories</Strong>
+      <Heading size="small">Step 1: Connect your repositories</Heading>
 
       <Stack space="space.100">
         <Label labelFor="repos">Repositories</Label>
