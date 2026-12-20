@@ -9,6 +9,7 @@ import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
 import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateError } from "./lib/demo.js";
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
+import { flagText } from "./lib/flag.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
@@ -91,7 +92,7 @@ async function strictEvaluate(key) {
 
 export async function validate({ issue }) {
   const v = await check(issue.key);
-  return { result: v.done, errorMessage: v.message };
+  return { result: v.done, errorMessage: flagText(v) };
 }
 
 // When a work item moves to Done, leave the evidence behind "done" as a comment, so it stays with the work item.

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Spinner, Stack, Strong, Text, User } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
-const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) : "");
 // The table already says the row is blocked: drop the long lead-in so the file and line show first.
 const why = (text) => (text ?? "").replace("changes that can make checks pass without fixing anything: ", "");
 const keyLink = (key) => <Link href={`/browse/${key}`}>{key}</Link>;
