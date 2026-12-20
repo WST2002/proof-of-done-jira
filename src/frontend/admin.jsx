@@ -51,7 +51,8 @@ function Setup({ refresh }) {
   const [busy, setBusy] = useState(false);
   const [hideDone, setHideDone] = useState(false);
   const [off, setOff] = useState(false);
-  const [applying, setApplying] = useState(false);
+  // What Apply is doing, kept apart from `off`: the re-read after Apply resets `off` while the label is still shown.
+  const [applying, setApplying] = useState("");
   const [turnedOff, setTurnedOff] = useState("");
 
   useEffect(() => {
@@ -78,7 +79,7 @@ function Setup({ refresh }) {
   };
   const apply = async () => {
     setBusy(true);
-    setApplying(true);
+    setApplying(off ? "Turning it off" : "Turning it on");
     let failed = "";
     try {
       const r = await invoke("applySetup", { projectKey: project, hideDone, off });
@@ -88,7 +89,7 @@ function Setup({ refresh }) {
     }
     const name = preview?.project ?? project;
     await look(project);
-    setApplying(false);
+    setApplying("");
     setProblem(failed);
     // Without this, turning it off ended with the "Nothing changes until you press Apply" box and no word that it worked.
     if (off && !failed) setTurnedOff(name);
@@ -105,7 +106,7 @@ function Setup({ refresh }) {
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
-      {busy ? <Loading label={applying ? (off ? "Turning it off" : "Turning it on") : "Reading the workflow"} /> : null}
+      {busy ? <Loading label={applying || "Reading the workflow"} /> : null}
       {turnedOff ? <SectionMessage appearance="success" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}

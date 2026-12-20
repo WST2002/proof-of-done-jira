@@ -13,7 +13,7 @@ const at = (iso) => {
   if (!iso) return "";
   const d = new Date(iso);
   const local = d.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZoneName: "short" });
-  return d.getTimezoneOffset() ? `${local} (${utc(d)} UTC)` : local;
+  return d.getTimezoneOffset() ? `${local} (${utc(d)}\u00a0UTC)` : local;
 };
 
 // What the work item needs, in the words a person would use.

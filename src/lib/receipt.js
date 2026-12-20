@@ -13,7 +13,7 @@ const when = (d) => d.toLocaleString("en-GB", { day: "numeric", month: "short", 
 
 /** Atlassian Document Format comment for a passed check `v` (from check()). */
 export function receipt(v, at = new Date()) {
-  const title = v.warned ? "⚠️ Proof of Done audit receipt: moved to Done in warn-only mode" : "✅ Proof of Done audit receipt";
+  const title = v.warned ? "⚠️ Proof of Done audit receipt (warn-only mode)" : "✅ Proof of Done audit receipt";
   const content = [para(bold(title), txt(` · moved to Done on ${when(at)}`))];
   if (v.skipped) {
     content.push(para(txt(v.message)));

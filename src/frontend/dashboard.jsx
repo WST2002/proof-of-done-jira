@@ -26,7 +26,7 @@ function Tile({ value, label, tag, appearance }) {
 }
 
 // Tiles grow to share each row evenly, so they line up on phones as well as on wide screens.
-const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.1000", flexGrow: "1" });
+const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.600", flexGrow: "1", flexBasis: "0" });
 const SCROLL = xcss({ overflowX: "auto", width: "100%" });
 // The catches card grows into the rest of the row, so it ends where the tiles above end.
 const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", flexGrow: "1", minWidth: "size.1000" });
@@ -113,7 +113,7 @@ function Dashboard() {
         <DynamicTable
           head={head(["key", "Work item", 12], ["summary", "Summary"], ["status", "Status"], ["why", "Why it is blocked"])}
           rows={d.blocked.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: why(b.blocker) || "Open the work item and press Check again to see why." }] }))}
-          emptyView="Nothing is blocked. Every checked work item is ready for Done, or was let through with a reason."
+          emptyView="Nothing is blocked right now."
           rowsPerPage={10}
         />
         </Box>
