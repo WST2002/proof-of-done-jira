@@ -15,7 +15,7 @@ function change(list, rule, wanted) {
  * workflow and statuses from POST /rest/api/3/workflows; validator/condition are this app's rules from /workflows/capabilities.
  * on: false takes the check off. hideDone left out keeps hiding Done as it is now.
  */
-export const NOT_FINISHED = /declin|cancel|reject|won.?t|duplicate|abandon|obsolete/i;
+export const NOT_FINISHED = /declin|cancel|reject|won.?t|duplicate|abandon|obsolete|\bfail/i;
 
 export function planSetup({ workflow, statuses, validator, condition, on = true, hideDone }) {
   const doneRefs = new Set(statuses.filter((s) => s.statusCategory === "DONE").map((s) => s.statusReference));
