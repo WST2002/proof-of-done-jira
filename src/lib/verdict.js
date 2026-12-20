@@ -9,7 +9,12 @@ import { addsExactAssertion } from "./ai.js";
 function quotedDetail(f) {
   const d = detail(f);
   if (!d) return "";
-  return f.items ? ` (${d})` : `: “${d.trim()}”`;
+  return f.items ? ` (${d})` : `: “${callOnly(d.trim())}”`;
+}
+
+// `test.skip("name", () => {` shows as `test.skip("name")`: the open callback looked like a broken bracket.
+function callOnly(line) {
+  return line.replace(/,\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>\s*\{$|,\s*(?:async\s*)?function\s*\w*\s*\([^()]*\)\s*\{$/, ")");
 }
 
 /** How a tampering reason starts on the panel; the short flag text drops it. */

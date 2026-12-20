@@ -133,7 +133,7 @@ function Dashboard() {
       ) : null}
 
       <Stack space="space.100">
-        <Heading size="medium">Tests changed to pass, caught</Heading>
+        <Heading size="medium">Caught: tests changed to pass</Heading>
         <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item", 12], ["what", "What was changed"])}

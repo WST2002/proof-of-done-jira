@@ -29,7 +29,7 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "tampering")) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
     const where = merged ? `in a new pull request with ${key} in its title, because the old one is merged` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: use the step or patch under each one to put them right ${where}, then press Check again.` };
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put each one right with the step or patch below, ${where}. Then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
@@ -73,7 +73,7 @@ function Evidence({ items, url }) {
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
                 <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
-                <Text>If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check.</Text>
+                <Text>{e.kind === "skipped" ? "If the test now fails, that is the real bug: fix the code, not the test." : "If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check."}</Text>
               </Stack>
             ) : null}
             {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
@@ -107,7 +107,7 @@ function Timeline({ number }) {
       setT({ ok: false, message: `Could not read the commits: ${e.message}` });
     }
   };
-  if (!open) return <Button appearance="subtle" onClick={load}>Show test timeline</Button>;
+  if (!open) return <Inline><Button onClick={load}>Show test timeline</Button></Inline>;
   if (!t) return <Loading label="Reading each commit" />;
   if (!t.ok) return <Text>{t.message}</Text>;
   return (
@@ -138,7 +138,7 @@ function Override({ onDone }) {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!open) return <Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override (admins)</Button>;
+  if (!open) return <Inline><Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override (admins)</Button></Inline>;
   const send = async () => {
     setBusy(true);
     try {
