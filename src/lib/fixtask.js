@@ -36,11 +36,11 @@ export function fixTask(key, v) {
     // The exact checks to put back, as a patch on the pull request's version of each file.
     const restores = (p.evidence ?? []).filter((e) => e.restore);
     if (restores.length) {
-      content.push(para(bold("Restore these checks"), txt(" (paste each block into a bash terminal (Git Bash on Windows) at the repository root. If the restored test then fails, that is the real bug: fix the code)")));
+      content.push(para(bold(restores.length > 1 ? "Restore these checks" : "Restore this check"), txt(` (paste ${restores.length > 1 ? "each block" : "the block"} into a bash terminal (Git Bash on Windows) at the repository root. If the restored test then fails, that is the real bug: fix the code)`)));
       for (const e of restores) content.push(diffBlock(applyCommand(e.restore)));
     }
   }
-  content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the exact checks"), merge it with green CI, then press Check again on ${key}.`)));
+  content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the test"), merge it with green CI, then press Check again on ${key}.`)));
   content.push(para(txt("Created by Proof of Done.", [{ type: "em" }])));
   return { summary: summary.length > 250 ? `${summary.slice(0, 249)}…` : summary, description: { type: "doc", version: 1, content } };
 }

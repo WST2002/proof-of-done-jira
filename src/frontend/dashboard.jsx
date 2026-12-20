@@ -56,7 +56,7 @@ function Dashboard() {
   const c = d.counts;
 
   const split = [
-    { result: "Ready for Done", count: c.ready, color: COLORS.ready },
+    { result: "Ready or Done", count: c.ready, color: COLORS.ready },
     { result: "Blocked now", count: c.blocked, color: COLORS.blocked },
     { result: "Overridden", count: c.overridden, color: COLORS.overridden },
     { result: "Warn only", count: c.warned ?? 0, color: COLORS.warned },
@@ -73,7 +73,7 @@ function Dashboard() {
 
       <Inline space="space.200" shouldWrap>
         <Tile value={c.checked} label="work items checked" tag="Checked" appearance="default" />
-        <Tile value={c.ready} label="ready for Done" tag="Ready" appearance="success" />
+        <Tile value={c.ready} label="passed: ready or Done" tag="Ready" appearance="success" />
         <Tile value={c.blocked} label="blocked now" tag="Blocked" appearance="removed" />
         <Tile value={c.caught} label="tests changed to pass" tag="Caught" appearance="moved" />
         <Tile value={c.overridden} label="let through with a reason" tag="Override" appearance="inprogress" />

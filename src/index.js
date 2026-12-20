@@ -193,7 +193,12 @@ const admin = (fn) => async (req) => {
   return notAdmin ? { ok: false, message: notAdmin } : fn(req);
 };
 
-resolver.define("check", async ({ context }) => check(context.extension.issue.key));
+// The panel also says when the work item is already Done, so a passed check there does not read "can move to Done".
+resolver.define("check", async ({ context }) => {
+  const key = context.extension.issue.key;
+  const [v, status] = await Promise.all([check(key), jiraAs("asApp", route`/rest/api/3/issue/${key}?fields=status`).then((r) => r.fields?.status?.statusCategory?.key).catch(() => "")]);
+  return { ...v, inDone: status === "done" };
+});
 
 // A project admin lets a blocked work item through, with a reason that is saved and posted on the work item.
 resolver.define("override", async ({ payload, context }) => {
@@ -277,7 +282,9 @@ resolver.define("dashboard", async ({ context }) => {
   const project = context.extension?.project?.key;
   if (!project) return { ok: false, message: "Open this page from a Jira project." };
   try {
-    const issues = await recentIssues("asUser", `project = "${project}" ORDER BY updated DESC`);
+    // By id: a key once held by a deleted or renamed project can make `project = KEY` find nothing.
+    const id = context.extension?.project?.id;
+    const issues = await recentIssues("asUser", `project = ${id ? Number(id) : `"${project}"`} ORDER BY updated DESC`);
     const { config } = await settings();
     const repo = repoFor(config, `${project}-1`);
     return { ok: true, project, repo, shown: issues.length, ...summarize(issues, { configured: Boolean(repo) }) };

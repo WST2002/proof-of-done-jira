@@ -43,7 +43,7 @@ export function demoIssue(item, types) {
   const type = plain.find((t) => t.name === "Task") ?? plain[0];
   if (!type) return null;
   // The panel sits low in the right column, often below the fold, so the description points to it.
-  const where = "See why in Proof of Done: the right column, under Apps (scroll down if you don't see it). Then try moving this work item to Done.";
+  const where = "See the result in Proof of Done: the right column, under Apps (scroll down if you don't see it). Then try moving this work item to Done.";
   const description = { type: "doc", version: 1, content: [item.shows, where].map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })) };
   return { fields: { project: { key: DEMO_KEY }, issuetype: { id: type.id }, summary: item.summary, description } };
 }

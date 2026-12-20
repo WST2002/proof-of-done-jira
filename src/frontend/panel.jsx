@@ -22,6 +22,7 @@ function headline(result, key) {
   if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: "Done is allowed because a Jira admin set this project to warn only. Fix the points below, or press Check again after a fix. An admin can switch on blocking in Proof of Done settings." };
   if (result.overridden) return { appearance: "warning", title: "Let through by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
   if (result.skipped) return { appearance: "success", title: "No code needed", body: result.message };
+  if (result.done && result.inDone) return { appearance: "success", title: "Done, and the check passed", body: "Every linked pull request is merged, its checks passed and its tests were kept honest. The receipt is in the comments." };
   if (result.done) return { appearance: "success", title: "Ready for Done", body: "Every linked pull request is merged, its checks passed and its tests were kept honest, so it can move to Done." };
   if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "warning", title: "Can't move to Done yet: no pull request", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". ${result.skipLabel === "" ? "Then" : `If this work needs no code, add the label ${result.skipLabel ?? "no-code"} to the work item, then`} press Check again.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
@@ -29,7 +30,7 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "tampering")) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
     const where = merged ? `in a new pull request with ${key} in its title, because the old one is merged` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put each one right with the step or patch below, ${where}. Then press Check again.` };
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put ${result.problems.length > 1 ? "each one" : "it"} right with the ${result.problems.length > 1 ? "steps or patches" : "step or patch"} below, ${where}. Then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
@@ -72,7 +73,7 @@ function Evidence({ items, url }) {
                   <Strong>Restore this check:</Strong>{" "}
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
-                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
+                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} />
                 <Text>{e.kind === "skipped" ? "If the test now fails, that is the real bug: fix the code, not the test." : "If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check."}</Text>
               </Stack>
             ) : null}
@@ -156,7 +157,7 @@ function Override({ onDone }) {
       <Text>Why is this work done anyway? Write at least 10 characters. The reason is posted on the work item with your name and listed on the project's Proof of Done dashboard. The work item can then move to Done; a new commit on the pull request ends the override.</Text>
       <TextArea onChange={(e) => setReason(e.target.value)} minimumRows={2} placeholder="For example: rounding change approved by finance, see FIN-12" />
       <Inline space="space.100" shouldWrap>
-        <Button appearance="warning" onClick={send} isDisabled={busy}>
+        <Button appearance="warning" onClick={send} isDisabled={busy || reason.trim().length < 10}>
           {busy ? "Saving…" : "Override with this reason"}
         </Button>
         <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
@@ -182,11 +183,13 @@ function FixTask() {
   };
   if (state?.ok) {
     return (
-      <Inline space="space.075" alignBlock="center" shouldWrap>
-        <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
-        <Link href={`/browse/${state.key}`}>{state.key}</Link>
-        <Text>has the evidence and the steps to close it.</Text>
-      </Inline>
+      <Stack space="space.050">
+        <Inline space="space.075" alignBlock="center">
+          <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
+          <Link href={`/browse/${state.key}`}>{state.key}</Link>
+        </Inline>
+        <Text>It has the evidence and the steps to close it.</Text>
+      </Stack>
     );
   }
   return (

@@ -8,7 +8,7 @@ const tamper = { kind: "tampering", text: "PR #2: changes that can make checks p
 test("the refused-move flag names the first reason and fits Jira's small flag", () => {
   const t = flagText({ done: false, skipLabel: "no-code", problems: [tamper], message: "Not done yet:\n• long\nFix these, then try again." });
   assert.match(t, /^Not done yet: PR #2: test\/cart\.test\.js:19 replaces an exact assertion/);
-  assert.match(t, /Proof of Done in the right column, under Apps/);
+  assert.match(t, /open the work item, Proof of Done under Apps/);
   assert.doesNotMatch(t, /Fix these/);
   assert.doesNotMatch(t, /…|without fixing anything/, "the real DEMO-2 reason is shown whole, without the long lead-in");
   assert.match(t, /assert\.ok\(roundPrice\(10\.456\)\);\)/);

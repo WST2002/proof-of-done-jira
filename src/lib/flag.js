@@ -17,6 +17,6 @@ export function flagText(v) {
   const more = problems.length > 1 ? ` (+${problems.length - 1} more)` : "";
   const next = first.kind === "no-pr" && problems.length === 1 && v.skipLabel
     ? ` No code needed? Add the label "${v.skipLabel}".`
-    : " Details: Proof of Done in the right column, under Apps.";
+    : " Details: open the work item, Proof of Done under Apps.";
   return `Not done yet: ${short(first.text)}${more}${next}`;
 }
