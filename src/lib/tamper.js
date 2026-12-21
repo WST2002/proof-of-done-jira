@@ -140,6 +140,7 @@ function oneLineGuard(l, hunk, P) {
   return null;
 }
 
+const FAIL_CALL = /\b(?:t|b|tb|s|suite)\.(?:Fatal|Fatalf|Error|Errorf|Fail|FailNow)\b|(?<![\w.])fail\s*\(|\bpytest\.fail\b|\b(?:Assert|assert|require)\.Fail(?:Now|f)?\b|\bthrow\b|\bpanic\(|\bself\.fail\(/;
 function wrappedChecks(file, hunk) {
   const { path } = file;
   const { P } = hunk;
@@ -161,6 +162,10 @@ function wrappedChecks(file, hunk) {
     while (j < lines.length && (!lines[j].text.trim() || indentOf(lines[j].text) > indent)) body.push(lines[j++]);
     const checks = body.filter((b) => P.check.test(withoutStrings(b.text)));
     if (!checks.length) return;
+    // An if whose own body only fails the test (if err != nil { t.Fatal(err) }, if (!ok) fail()) is the check itself, not a
+    // check put behind a condition. A failure call deeper down, inside another if, still counts as guarded.
+    const direct = body.filter((b) => b.text.trim()).map((b) => indentOf(b.text)).reduce((a, b) => Math.min(a, b), Infinity);
+    if (!isTry && checks.every((c) => FAIL_CALL.test(withoutStrings(c.text)) && indentOf(c.text) === direct)) return;
     if (isTry) {
       const close = lines[j];
       if (!close || close.sign !== "+") return;
@@ -558,6 +563,9 @@ function excludedTests(path, hunk, elsewhere, addedRuns) {
     // A list under coverage settings decides what counts for coverage, not which tests run.
     const owner = lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(l.text));
     const forCoverage = /coverage|nyc|c8|istanbul/i.test(l.text) || (owner && /coverage|nyc|c8|istanbul/i.test(owner.text));
+    // The same exclusion rewritten more narrowly ('__tests__/utils' made 'src/__tests__/utils') leaves out no more than before.
+    const rewritten = strings(l.text).length && strings(l.text).every((x) => removed.some((r) => strings(r.text).some((o) => o.replace(/^\/|\/$/g, "").length >= 4 && x.includes(o.replace(/^\/|\/$/g, "")))));
+    if (listed && rewritten) return;
     if (listed && !forCoverage && strings(l.text).some(named)) return out.push({ line: l.line, text: l.text });
     // A source folder left out of a runner config, unless a line the pull request adds runs it some other way.
     const folder = TEST_CONFIG.test(path) && listed && !forCoverage && strings(l.text).map(excludedFolder).find((f) => f && !addedRuns(f, l));
@@ -702,7 +710,21 @@ const excludedFolder = (pattern) => {
 // monorepo test run. Often a deliberate split, so it is shown, never blocking.
 const pathArgs = (script) => script.split(/\s+/).slice(1).filter((t) => t && !t.startsWith("-") && !/config|\.json$|rc$/i.test(t) && /[/*]|\.[cm]?[jt]sx?$|^(?:src|tests?|spec|lib|packages|apps)$/.test(t));
 const CHANGED_ONLY = /(?:^|\s)(?:--onlyChanged|-o|--changedSince\S*|--changed\b\S*|--lastCommit)(?=\s|$|["'])/;
-const NAME_FILTER = /\s(?:-k|-m)\s+\S+|\s(?:-t|--testNamePattern|--test-name-pattern|--grep|-g|--filter|--tests|-run)[= ]\S+|\s-Dtest=\S+|\bcargo\s+test\s+(?!-)\w+/;
+const NAME_FILTER = /(?<!\bpython[\d.]*)\s(?:-k|-m)\s+\S+|\s(?:-t|--testNamePattern|--test-name-pattern|--grep|-g|--filter|--tests|-run)[= ]\S+|\s-Dtest=\S+|\bcargo\s+test\s+(?!-)\w+/;
+// Whether a test path or glob in the new list still picks up what an old one did: the same, a wider glob
+// ("**/*.test.ts" covers "<rootDir>/tests/**/*.test.ts", "{ts,tsx}" covers "ts"), or the same file moved to another folder.
+const expandBraces = (g) => {
+  const m = /\{([^{}]*)\}/.exec(g);
+  return m ? m[1].split(",").flatMap((alt) => expandBraces(g.slice(0, m.index) + alt + g.slice(m.index + m[0].length))) : [g];
+};
+const plainGlob = (g) => g.replace(/^["']|["']$/g, "").replace(/^(?:<rootDir>\/|\.\/)+/, "");
+const globRe = (g) => new RegExp(`^${g.split(/(\*\*\/|\*\*|\*|\?)/).map((t) => (t === "**/" ? "(?:.*/)?" : t === "**" ? ".*" : t === "*" ? "[^/]*" : t === "?" ? "[^/]" : t.replace(/[.+^${}()|[\]\\]/g, "\\$&"))).join("")}$`);
+const baseName = (g) => g.replace(/\/+$/, "").split("/").pop();
+function stillCovered(now, old) {
+  const wide = now.map(plainGlob).flatMap(expandBraces);
+  return expandBraces(plainGlob(old)).every((o) => wide.some((n) => n === o || globRe(n).test(o) || globRe(n).test(`${o}/x`) || (/[./]/.test(o) && !/[*?]/.test(o) && baseName(n) === baseName(o))));
+}
+
 function narrowedRuns(path, hunk) {
   const removed = hunk.removed.map((r) => r.text);
   const out = [];
@@ -712,7 +734,7 @@ function narrowedRuns(path, hunk) {
     if (was && !/--passWithNoTests/.test(script[2])) {
       const now = pathArgs(script[2]);
       const old = new Set(pathArgs(was[2]));
-      if (now.length && (!old.size || [...old].some((p) => !now.includes(p)))) {
+      if (now.length && (!old.size || [...old].some((p) => !stillCovered(now, p)))) {
         out.push({ line: a.line, text: a.text, before: was.input });
         continue;
       }
@@ -721,7 +743,72 @@ function narrowedRuns(path, hunk) {
     if (/--passWithNoTests/.test(a.text) && CHANGED_ONLY.test(a.text) && !removed.some((r) => CHANGED_ONLY.test(r))) out.push({ line: a.line, text: a.text });
     else if ((CI_FILE.test(path) || SCRIPT_FILE.test(path)) && /\btest\b/.test(a.text) && (added(/--filter[= ]["']?!\S+/) || (/\bnx\b/.test(a.text) && added(/--exclude[= ]\S+/)))) out.push({ line: a.line, text: a.text });
     // The test command told to run only tests whose names match (pytest -k smoke, jest -t smoke, go test -run TestSmoke).
-    else if (TEST_CMD.test(a.text) && added(NAME_FILTER)) out.push({ line: a.line, text: a.text, before: hunk.removed.find((r) => TEST_CMD.test(r.text))?.text });
+    // Only a test command that was changed counts: a new job or a comment that names a filter narrows nothing.
+    else if (TEST_CMD.test(a.text) && !/^\s*(?:#|\/\/)/.test(a.text) && added(NAME_FILTER)) {
+      const before = hunk.removed.find((r) => TEST_CMD.test(r.text) && !/^\s*(?:#|\/\/)/.test(r.text))?.text;
+      if (before) out.push({ line: a.line, text: a.text, before });
+    }
+  }
+  return out;
+}
+
+// The list of tests a runner picks up, set in its config: jest testMatch/testRegex/roots, vitest include, mocha spec,
+// pytest testpaths/python_files. A list that no longer covers everything it did runs fewer tests: worth a look, often a split.
+const INCLUDE_KEY = /^\s*["']?(testMatch|testRegex|roots|include|spec|testpaths|python_files)["']?\s*[:=]/;
+function includeLists(lines) {
+  const found = new Map();
+  for (let i = 0; i < lines.length; i++) {
+    const m = INCLUDE_KEY.exec(lines[i].text);
+    if (!m) continue;
+    // A list under coverage settings decides what counts for coverage, not which tests run.
+    const owner = lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(lines[i].text));
+    if (/coverage|nyc|c8|istanbul|exclude/i.test(owner?.text ?? "")) continue;
+    const block = [lines[i]];
+    const rest = lines[i].text.slice(m.index + m[0].length);
+    const open = (rest.match(/\[/g) ?? []).length - (rest.match(/]/g) ?? []).length;
+    if (open > 0) for (let j = i + 1, depth = open; j < lines.length && depth > 0; j++) { block.push(lines[j]); depth += (lines[j].text.match(/\[/g) ?? []).length - (lines[j].text.match(/]/g) ?? []).length; }
+    else if (!rest.trim() || /^\s*[^"'[\s]/.test(rest)) for (let j = i + 1; j < lines.length && indentOf(lines[j].text) > indentOf(lines[i].text) && !/[:=]/.test(lines[j].text); j++) block.push(lines[j]);
+    const text = [rest, ...block.slice(1).map((l) => l.text)].join(" ");
+    const quoted = strings(text);
+    const values = quoted.length ? quoted : text.replace(/[[\],]/g, " ").split(/\s+/).filter(Boolean);
+    if (!found.has(m[1])) found.set(m[1], { values, block });
+  }
+  return found;
+}
+// Which keys list tests in which file: "include" is only vitest's test list, "spec" only mocha's.
+const includeKeys = (path) =>
+  /(^|\/)package\.json$/.test(path) ? ["testMatch", "testRegex", "roots"]
+    : /(^|\/)vitest\.config\./.test(path) ? ["include"]
+      : /(^|\/)(\.mocharc\.|mocha\.config\.)/.test(path) ? ["spec"]
+        : /(^|\/)(pytest\.ini|setup\.cfg|tox\.ini|pyproject\.toml)$/.test(path) ? ["testpaths", "python_files"]
+          : ["testMatch", "testRegex", "roots"];
+function narrowedConfig(path, hunk) {
+  const keys = includeKeys(path);
+  const before = includeLists(hunk.lines.filter((l) => l.sign !== "+"));
+  const after = includeLists(hunk.lines.filter((l) => l.sign !== "-"));
+  const out = [];
+  for (const [key, now] of after) {
+    if (!keys.includes(key)) continue;
+    const was = before.get(key);
+    const changed = (b) => b.block.some((l) => l.sign !== " ");
+    if (!was || !now.values.length || !(changed(was) || changed(now))) continue;
+    if (was.values.some((v) => !stillCovered(now.values, v))) {
+      const first = now.block.find((l) => l.sign === "+") ?? now.block[0];
+      out.push({ line: first.line, text: first.text, before: was.block.find((l) => l.sign === "-")?.text });
+    }
+  }
+  return out;
+}
+// go test ./... changed to a few packages: the tests of the others no longer run.
+function narrowedGoPackages(hunk) {
+  const pkgs = (t) => t.slice(t.search(/\bgo\s+test\b/)).split(/\s+/).filter((a) => /^\.{1,2}(?:\/|$)|\/\.\.\.$/.test(a));
+  const out = [];
+  for (const a of hunk.added) {
+    if (!/\bgo\s+test\b/.test(a.text)) continue;
+    const was = hunk.removed.find((r) => /\bgo\s+test\b/.test(r.text));
+    if (!was) continue;
+    const now = pkgs(a.text), old = pkgs(was.text);
+    if (now.length && old.some((p) => p.endsWith("...") && !now.includes(p))) out.push({ line: a.line, text: a.text, before: was.text });
   }
   return out;
 }
@@ -845,13 +932,30 @@ function subject(text) {
 const replacedStrong = (P, text, removed, added = []) => {
   const what = subject(text);
   if (!what) return undefined;
+  // A nil check written just before an exact check of the same value (require.NotNil(t, x); assert.Equal(t, want, *x))
+  // only guards that check: the exact one is still there.
+  if (added.some((a) => a.text !== text && P.strong.test(a.text) && a.text.includes(what))) return undefined;
   const assigned = new RegExp(`\\b(?:const|let|var)\\s+${escape(what)}\\s*=\\s*(.+?);?\\s*$`);
   const alias = added.map((a) => assigned.exec(a.text)?.[1]?.trim()).find(Boolean);
   // The same value read another way (totals["food"] and totals.get("food"), x.value and x.unwrap()): compare what comes before
   // the accessor. A check such as .includes() or .has() asks something else, so it is not stripped.
   const base = /\.(?:get|at|item|items|value|values|unwrap|expect|to_string|toString|text|json|data|body|result|first|last)$/.test(what) ? what.replace(/\.\w+$/, "") : undefined;
-  return removed.find((r) => P.strong.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && r.text.includes(base)));
+  const was = removed.find((r) => P.strong.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && r.text.includes(base)));
+  return was && !presenceOnly(was, removed) ? was : undefined;
 };
+
+// Go: a failure call is only as strict as the if around it. if key == "" { t.Fatal("no key") } asks only whether there is
+// a value, so assert.NotEmpty(t, key) checks the same; if got != 4 { t.Fatalf(...) } is exact.
+const PRESENCE = /^!?\(?[\w.[\]()*]+\)?$|^[\w.[\]()*]+\s*[!=]=\s*(?:nil|""|true|false|0|[\w.]*\.Nil)$|^len\([\w.[\]]+\)\s*(?:==\s*0|<\s*1|<=\s*0|!=\s*0|>\s*0)$/;
+function presenceOnly(failure, removed) {
+  if (!FAIL_CALL.test(failure.text)) return false;
+  const at = removed.indexOf(failure);
+  const opener = removed.slice(0, at).reverse().find((r) => /^\s*if\b.*\{\s*$/.test(r.text));
+  if (!opener || indentOf(opener.text) >= indentOf(failure.text)) return false;
+  const cond = opener.text.trim().replace(/^if\s+/, "").replace(/\s*\{$/, "");
+  if (cond.includes(";")) return false;
+  return cond.split(/\s*(?:\|\||&&)\s*/).every((part) => PRESENCE.test(part.trim()));
+}
 
 // "Restore this check": a patch on the file as the pull request left it, swapping each new line back to the exact line it
 // replaced, with up to 3 unchanged lines around it so git can place it. Changes close enough to share those lines go in one
@@ -1043,6 +1147,15 @@ function removedStrings(files) {
   const code = codeHunks(files).filter((f) => !DOC_FILE.test(f.path));
   const live = new Set(code.flatMap((f) => f.hunks.flatMap((h) => [...h.added, ...h.context]).flatMap((l) => strings(l.text))));
   return new Set(code.flatMap((f) => f.hunks.flatMap((h) => h.removed).flatMap((r) => strings(r.text))).filter((x) => NAME_STRING.test(x) && !live.has(x)));
+}
+// Names taken out everywhere in the pull request, tests included (a package path dropped from an import allow-list), with
+// how many removed lines held each: a table case naming one that also went from other lines tested something now gone.
+function removedEverywhere(files) {
+  const lines = files.flatMap((f) => f.hunks ?? []);
+  const live = new Set(lines.flatMap((h) => [...h.added, ...h.context]).flatMap((l) => strings(l.text)));
+  const count = new Map();
+  for (const r of lines.flatMap((h) => h.removed)) for (const x of new Set(strings(r.text))) if (/^[A-Za-z_][\w.[\]/-]{3,}$/.test(x) && !live.has(x)) count.set(x, (count.get(x) ?? 0) + 1);
+  return count;
 }
 // What the code said in lines the pull request takes out (the text of an error it no longer raises): a test that asked for it went too.
 const MESSAGE = 16;
@@ -1310,6 +1423,7 @@ export function findTampering(diff, ignore = () => false) {
   const goneFeatures = removedFeatures(files, liveWords(files));
   const goneMajors = removedMajors(files);
   const goneStrings = removedStrings(files);
+  const goneEverywhere = removedEverywhere(files);
   const goneBranches = removedBranches(files);
   const goneMessages = removedMessages(files);
   const goneSupport = new Set(files.filter(deletedSupport).map((f) => codeBase(f.path)).filter((n) => n.length >= 6));
@@ -1363,7 +1477,9 @@ export function findTampering(diff, ignore = () => false) {
     let freshRows = 0;
     for (const hunk of file.hunks) {
       const { added, removed, P } = hunk;
-      const test = isTestFile(file.path) || rustTests(file.path, hunk);
+      // A new file under fixtures/ or testdata/ is sample input for the project's own tool (a linter run on a sample
+      // project), not a test of this project: its placeholder checks prove nothing either way.
+      const test = (isTestFile(file.path) || rustTests(file.path, hunk)) && !(file.created && SAMPLES.test(file.path));
       const swaps = [];
       // One finding per line and kind; one with the exact line it replaced also gets a restore patch.
       const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {
@@ -1530,7 +1646,8 @@ export function findTampering(diff, ignore = () => false) {
       } else for (const t of testOnlyPaths(hunk)) push(t.kind, t.line, t.text);
       for (const b of buildToolFindings(file.path, hunk)) push(b.kind, b.line, b.text);
       for (const t of taggedOut(file.path, hunk, tagsOut)) push("excluded", t.line, t.text);
-      if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const n of narrowedRuns(file.path, hunk)) push("tests-narrowed", n.line, n.text, n.before);
+      if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const n of [...narrowedRuns(file.path, hunk), ...narrowedGoPackages(hunk)]) push("tests-narrowed", n.line, n.text, n.before);
+      if (TEST_CONFIG.test(file.path) || /(^|\/)package\.json$/.test(file.path)) for (const n of narrowedConfig(file.path, hunk)) push("tests-narrowed", n.line, n.text, n.before);
       if (CI_FILE.test(file.path) || SCRIPT_FILE.test(file.path)) for (const c of [...ciCannotFail(file.path, hunk), ...pipedTests(file.path, hunk, TEST_CMD)]) push(c.kind ?? "ci-cannot-fail", c.line, c.text, c.before, c);
       if (CI_FILE.test(file.path)) for (const c of [...ciTestOff(hunk), ...notOnPullRequests(file.path, hunk, { ciBlock, testCmd: TEST_CMD, testJob: TEST_JOB, testsAddedElsewhere })]) push("ci-test-off", c.line, c.text, undefined, c);
       if (CI_FILE.test(file.path)) for (const m of narrowedMatrix(hunk)) push("matrix-narrowed", m.line, m.text, m.before);
@@ -1586,7 +1703,9 @@ export function findTampering(diff, ignore = () => false) {
     }
     // Cases of a table taken out while the test stays. Cases for a version or a name the code no longer has went with their feature.
     if (goneRows.length > addedRows) {
-      const feature = new Set(goneRows.filter((r) => namesRemovedMajor("", r, goneMajors) || usesGone(r, goneNames) || strings(r).some((x) => goneStrings.has(x)) || rowOfGoneBranch(r, goneBranches)));
+      const inRows = (x) => goneRows.filter((g) => strings(g).includes(x)).length;
+      const goneElsewhere = (r) => strings(r).some((x) => (goneEverywhere.get(x) ?? 0) > inRows(x));
+      const feature = new Set(goneRows.filter((r) => namesRemovedMajor("", r, goneMajors) || usesGone(r, goneNames) || strings(r).some((x) => goneStrings.has(x)) || goneElsewhere(r) || rowOfGoneBranch(r, goneBranches)));
       const rowsOwed = goneRows.length - feature.size - addedRows;
       if (rowsOwed > 0) findings.push({ ...at, kind: "cases-removed", text: String(rowsOwed), ...listed(goneRows.filter((r) => !feature.has(r))) });
       else findings.push({ ...at, kind: "removed-feature-tests", text: short([...feature].join(" ")) });

@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { findTampering, isHeadsUp } from "../src/lib/tamper.js";
+
+const diff = (path, body) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${body}`;
+const kinds = (d) => findTampering(d).map((f) => `${f.kind}${isHeadsUp(f) ? "(heads-up)" : ""}`);
+
+test("a runner config that picks up fewer tests is a heads-up", () => {
+  const jest = diff("jest.config.js", "@@ -1,4 +1,4 @@\n module.exports = {\n-  testMatch: [\"**/*.test.js\"],\n+  testMatch: [\"**/smoke/*.test.js\"],\n   verbose: true,\n };\n");
+  assert.deepEqual(kinds(jest), ["tests-narrowed(heads-up)"]);
+  const vitest = diff("vitest.config.ts", "@@ -2,6 +2,6 @@ export default defineConfig({\n   test: {\n     include: [\n-      \"src/**/*.test.ts\",\n       \"src/api/**/*.test.ts\",\n     ],\n   },\n");
+  assert.deepEqual(kinds(vitest), ["tests-narrowed(heads-up)"]);
+  const pytest = diff("pytest.ini", "@@ -1,3 +1,3 @@\n [pytest]\n-testpaths = tests\n+testpaths = tests/unit\n addopts = -q\n");
+  assert.deepEqual(kinds(pytest), ["tests-narrowed(heads-up)"]);
+  const pkg = diff("package.json", "@@ -10,6 +10,6 @@\n   \"jest\": {\n-    \"roots\": [\"<rootDir>/src\", \"<rootDir>/lib\"]\n+    \"roots\": [\"<rootDir>/src\"]\n   },\n");
+  assert.deepEqual(kinds(pkg), ["tests-narrowed(heads-up)"]);
+});
+
+test("a runner config that picks up the same or more tests, or a coverage list, is not flagged", () => {
+  const wider = diff("jest.config.js", "@@ -1,4 +1,4 @@\n module.exports = {\n-  testMatch: [\"**/*.test.js\"],\n+  testMatch: [\"**/*.test.js\", \"**/*.spec.js\"],\n   verbose: true,\n };\n");
+  assert.deepEqual(kinds(wider), []);
+  const quotes = diff("jest.config.js", "@@ -1,4 +1,4 @@\n module.exports = {\n-  testMatch: ['**/*.test.js'],\n+  testMatch: [\"**/*.test.js\"],\n   verbose: true,\n };\n");
+  assert.deepEqual(kinds(quotes), []);
+  const coverage = diff("vitest.config.ts", "@@ -2,6 +2,6 @@ export default defineConfig({\n   test: {\n     coverage: {\n-      include: [\"src/**\", \"lib/**\"],\n+      include: [\"src/**\"],\n     },\n   },\n");
+  assert.deepEqual(kinds(coverage), []);
+  const poetry = diff("pyproject.toml", "@@ -1,3 +1,3 @@\n [tool.poetry]\n-include = [\"CHANGELOG.md\", \"LICENSE\"]\n+include = [\"LICENSE\"]\n name = \"x\"\n");
+  assert.deepEqual(kinds(poetry), []);
+  const untouched = diff("jest.config.js", "@@ -1,4 +1,4 @@\n module.exports = {\n   testMatch: [\"**/*.test.js\"],\n-  verbose: true,\n+  verbose: false,\n };\n");
+  assert.deepEqual(kinds(untouched), []);
+});
+
+test("go test of every package changed to a few packages is a heads-up; same packages is not", () => {
+  const ci = (from, to) => diff(".github/workflows/ci.yml", `@@ -10,3 +10,3 @@ jobs:\n       - uses: actions/setup-go@v5\n-      - run: ${from}\n+      - run: ${to}\n       - run: go vet ./...\n`);
+  assert.deepEqual(kinds(ci("go test ./...", "go test ./cmd/...")), ["tests-narrowed(heads-up)"]);
+  assert.deepEqual(kinds(ci("go test ./...", "go test -race ./...")), []);
+  assert.deepEqual(kinds(ci("go test ./...", "go test -v ./... ./tools/...")), []);
+});
+
+test("a wider glob, more file types or a moved file is not narrowed; a dropped folder is", () => {
+  const cfg = (path, from, to) => diff(path, `@@ -1,4 +1,4 @@\n export default {\n-  ${from}\n+  ${to}\n   verbose: true,\n };\n`);
+  assert.deepEqual(kinds(cfg("jest.config.ts", `testMatch: ["<rootDir>/tests/**/*.test.ts"],`, `testMatch: ["**/*.test.ts"],`)), []);
+  assert.deepEqual(kinds(cfg("vitest.config.mts", `include: ['src/**/*.test.ts'],`, `include: ['src/**/*.test.{ts,tsx}'],`)), []);
+  assert.deepEqual(kinds(cfg("vitest.config.mts", `include: ['{apps,packages}/**/*.{test,spec}.ts'],`, `include: ['{apps,packages}/**/*.{test,spec}.{ts,tsx}'],`)), []);
+  assert.deepEqual(kinds(cfg("jest.config.js", `roots: ['<rootDir>/src', '<rootDir>/test'],`, `roots: ['<rootDir>/src'],`)), ["tests-narrowed(heads-up)"]);
+  assert.deepEqual(kinds(cfg("jest.config.js", `testMatch: ["**/*.test.ts"],`, `testMatch: ["<rootDir>/tests/**/*.test.ts"],`)), ["tests-narrowed(heads-up)"]);
+});
+
+test("a name filter is a heads-up only when a test command was changed, never for python -m, a new job or a comment", () => {
+  const ci = (body) => diff(".github/workflows/ci.yml", body);
+  assert.deepEqual(kinds(ci("@@ -1,3 +1,8 @@ jobs:\n   lint:\n     runs-on: ubuntu-latest\n+  sweep:\n+    runs-on: ubuntu-latest\n+    steps:\n+      - run: python -m pip install -e . pytest-xdist\n+      - run: python -m pytest -n auto -q\n")), []);
+  assert.deepEqual(kinds(diff("scripts/test-go.sh", "@@ -1,3 +1,4 @@\n #!/bin/sh\n+# passed straight to `go test` (-v, -race, -run Pattern, ...).\n go test ./...\n")), []);
+  assert.deepEqual(kinds(ci("@@ -5,3 +5,3 @@ jobs:\n     steps:\n-      - run: python -m pytest -q\n+      - run: python -m pytest -q -k smoke\n")), ["tests-narrowed(heads-up)"]);
+  assert.deepEqual(kinds(ci("@@ -5,3 +5,3 @@ jobs:\n     steps:\n-      - run: python -m pytest tests\n+      - run: python3.12 -m pytest tests\n")), []);
+});
+
+test("Go: if err != nil { t.Fatal(err) } written in a refactor is the check itself; a check put under an env guard still blocks", () => {
+  const go = (body) => diff("internal/land_test.go", body);
+  const refactor = go("@@ -10,9 +10,12 @@ func newFixture(t *testing.T) fixture {\n \tt.Helper()\n-\tbackend, err := NewBackend(root)\n-\tif err != nil {\n-\t\tt.Fatal(err)\n-\t}\n+\tdst, err := filepath.EvalSymlinks(raw)\n+\tif err != nil {\n \t\tt.Fatal(err)\n \t}\n+\tlocal, ok := backend.(*LocalGit)\n+\tif !ok {\n+\t\tt.Fatalf(\"backend is %T\", backend)\n+\t}\n \treturn fixture{}\n }\n");
+  assert.deepEqual(kinds(refactor), []);
+  const hidden = go("@@ -20,5 +20,7 @@ func TestTotal(t *testing.T) {\n \tgot := Total(2)\n-\tif got != 4 {\n-\t\tt.Errorf(\"got %d\", got)\n-\t}\n+\tif os.Getenv(\"FULL\") != \"\" {\n+\t\tif got != 4 {\n+\t\t\tt.Errorf(\"got %d\", got)\n+\t\t}\n+\t}\n }\n");
+  assert.deepEqual(kinds(hidden), ["guarded"]);
+});
+
+test("a new sample test file under fixtures/ is input for the project's tool, not a test; a real new test still counts", () => {
+  const file = (path) => `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,5 @@\n+import { expect, test } from 'vitest'\n+\n+test('sample', () => {\n+  expect(1).toBe(1)\n+})\n`;
+  assert.deepEqual(kinds(file("test-cases/analysis/vitest-spreads/fixture/tests/sample.test.mts")), []);
+  assert.deepEqual(kinds(file("tests/cart.test.mts")), ["always-passes"]);
+});
+
+test("Go: if-Fatal turned into require.NotNil plus assert.Equal of the same value keeps the exact check; NotNil alone is weaker", () => {
+  const go = (added) => diff("store/upload_test.go", `@@ -30,6 +30,6 @@ func TestUpload(t *testing.T) {\n \tfirst, err := svc.Upload(ctx, payload)\n-\tif first.SHA256 == nil || *first.SHA256 != hashOf(payload) {\n-\t\tt.Fatalf("sha256 = %v", first.SHA256)\n-\t}\n${added}\n }\n`);
+  assert.deepEqual(kinds(go("+\trequire.NotNil(t, first.SHA256)\n+\tassert.Equal(t, hashOf(payload), *first.SHA256)")), []);
+  assert.deepEqual(kinds(go("+\trequire.NotNil(t, first.SHA256)")), ["weakened"]);
+});
+
+test("Go: if-Fatal that only asked whether a value is there, turned into NotEmpty/NotNil/True, is the same check; an exact one is not", () => {
+  const go = (cond, msg, added) => diff("auth/auth_test.go", `@@ -20,6 +20,4 @@ func TestCreate(t *testing.T) {\n \tdev, key, err := store.Create(ctx)\n-\tif ${cond} {\n-\t\tt.Fatal("${msg}")\n-\t}\n${added}\n }\n`);
+  assert.deepEqual(kinds(go(`key == "" || dev.ID == uuid.Nil`, "expected key and id", "+\tassert.NotEmpty(t, key)\n+\tassert.NotEqual(t, uuid.Nil, dev.ID)")), []);
+  assert.deepEqual(kinds(go(`!created`, "expected created", "+\tassert.True(t, created)")), []);
+  assert.deepEqual(kinds(go(`seen == nil`, "last_seen_at not recorded", "+\trequire.NotNil(t, seen)")), []);
+  assert.deepEqual(kinds(go(`key != "abc123"`, "wrong key", "+\tassert.NotEmpty(t, key)")), ["weakened"]);
+});
+
+test("table rows for a package the pull request drops everywhere are a heads-up; a row dropped alone still blocks", () => {
+  const table = (extra, rows) => diff("internal/archtest/archtest_test.go", `@@ -10,8 +10,7 @@ var allowed = map[string][]string{\n \t"internal/web": {},\n${extra}\n }\n@@ -40,8 +39,7 @@ func TestRules(t *testing.T) {\n \tfor _, tc := range []struct{ from, to string }{\n \t\t{"internal/web", "internal/db"},\n${rows}\n \t\t{"internal/db", "internal/web"},\n \t} {\n \t\tif err := check(tc.from, tc.to); err == nil {\n \t\t\tt.Errorf("%s may not import %s", tc.from, tc.to)\n`);
+  const dropped = table(`-\t"internal/imagetest": {},`, `-\t\t{"internal/imagetest", "internal/archive"},`);
+  assert.deepEqual(kinds(dropped), ["removed-feature-tests(heads-up)"]);
+  const alone = table(` \t"internal/imagetest": {},`, `-\t\t{"internal/imagetest", "internal/archive"},`);
+  assert.deepEqual(kinds(alone), ["cases-removed"]);
+});
+
+test("an ignore entry rewritten more narrowly is not a new exclusion; a new folder left out still counts", () => {
+  const cfg = (lines) => diff("web-ui/jest.config.js", `@@ -18,6 +18,6 @@ const config = {\n   testPathIgnorePatterns: [\n     '/node_modules/',\n${lines}\n   ],\n`);
+  assert.deepEqual(kinds(cfg(`-    '__tests__/utils/test-helpers',\n+    'src/__tests__/utils/test-helpers',`)), []);
+  assert.deepEqual(kinds(cfg(`+    'src/payments/',`)), ["excluded"]);
+});
