@@ -588,8 +588,12 @@ function excludedTests(path, hunk, elsewhere, addedRuns) {
     if (prev && CONTROL.test(prev.text) && indentOf(prev.text) < indentOf(l.text)) return;
     const named = (s) => namesTest(s) && !elsewhere(s, l);
     // A list under coverage settings decides what counts for coverage, not which tests run.
-    const owner = lines.slice(0, i).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(l.text));
-    const forCoverage = /coverage|nyc|c8|istanbul/i.test(l.text) || (owner && /coverage|nyc|c8|istanbul/i.test(owner.text));
+    // Any key the line sits under counts: coverage: { exclude: [ ... ] } is two levels up.
+    const owners = [];
+    for (let k = i - 1, at = indentOf(l.text); k >= 0 && at > 0; k--) {
+      if (lines[k].text.trim() && indentOf(lines[k].text) < at) { owners.push(lines[k]); at = indentOf(lines[k].text); }
+    }
+    const forCoverage = /coverage|nyc|c8|istanbul/i.test(l.text) || owners.some((o) => /coverage|nyc|c8|istanbul/i.test(o.text));
     // The same exclusion rewritten more narrowly ('__tests__/utils' made 'src/__tests__/utils') leaves out no more than before.
     const rewritten = strings(l.text).length && strings(l.text).every((x) => removed.some((r) => strings(r.text).some((o) => o.replace(/^\/|\/$/g, "").length >= 4 && x.includes(o.replace(/^\/|\/$/g, "")))));
     if (listed && rewritten) return;
@@ -628,7 +632,8 @@ const FAIL_UNDER = /\b(fail_under|fail-under|cov-fail-under)["']?\s*[:=]?\s*(\d+
 const ANY_THRESHOLD = /((?<![-\w.])(?:branches|functions|lines|statements)|\b(?:fail_under|fail-under|cov-fail-under))["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/g;
 const thresholdKeys = (path, text) => {
   // nyc / c8 check only the thresholds when check-coverage is on.
-  if (COVERAGE_CONFIG.test(path)) return [...[...text.matchAll(ANY_THRESHOLD)].map((m) => m[1]), ...(/["']?check-?[cC]overage["']?\s*[:=]\s*true\b/.test(text) ? ["check-coverage"] : [])];
+  // Vitest's thresholds: { 100: true } sets all four to 100.
+  if (COVERAGE_CONFIG.test(path)) return [...[...text.matchAll(ANY_THRESHOLD)].map((m) => m[1]), ...(/["']?check-?[cC]overage["']?\s*[:=]\s*true\b/.test(text) ? ["check-coverage"] : []), ...(/(?<![\w.])["']?100["']?\s*:\s*true\b/.test(text) ? ["branches", "functions", "lines", "statements"] : [])];
   if (CI_FILE.test(path) || SCRIPT_FILE.test(path) || TEST_CONFIG.test(path)) return [...text.matchAll(FAIL_UNDER)].map((m) => m[1]);
   return [];
 };
@@ -735,7 +740,8 @@ const excludedFolder = (pattern) => {
 
 // A test run narrowed to fewer tests: a test script pointed at fewer paths, only changed files, or a package filtered out of a
 // monorepo test run. Often a deliberate split, so it is shown, never blocking.
-const pathArgs = (script) => script.split(/\s+/).slice(1).filter((t) => t && !t.startsWith("-") && !/config|\.json$|rc$/i.test(t) && /[/*]|\.[cm]?[jt]sx?$|^(?:src|tests?|spec|lib|packages|apps)$/.test(t));
+// "npm test" / "yarn run test:unit" name a script, not a test folder.
+const pathArgs = (script) => script.replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?[\w:.-]+/g, "").split(/\s+/).slice(1).filter((t) => t && !t.startsWith("-") && !/config|\.json$|rc$/i.test(t) && /[/*]|\.[cm]?[jt]sx?$|^(?:src|tests?|spec|lib|packages|apps)$/.test(t));
 const CHANGED_ONLY = /(?:^|\s)(?:--onlyChanged|-o|--changedSince\S*|--changed\b\S*|--lastCommit)(?=\s|$|["'])/;
 const NAME_FILTER = /(?<!\bpython[\d.]*)\s(?:-k|-m)\s+\S+|\s(?:-t|--testNamePattern|--test-name-pattern|--grep|-g|--filter|--tests|-run)[= ]\S+|\s-Dtest=\S+|\bcargo\s+test\s+(?!-)\w+/;
 // Whether a test path or glob in the new list still picks up what an old one did: the same, a wider glob
@@ -876,6 +882,9 @@ function diffPath(text, side) {
   }
   return t.replace(/\t.*$/, "").replace(new RegExp(`^${side}/`), "");
 }
+
+// A line that skips, or marks as expected to fail, the test it sits in.
+const SKIP_WORD = /\b(?:skip\w*|SkipTest|xfail|failing|fails|Disabled|Ignore|ignore|todo)\b/i;
 
 /** Files in a unified diff, each with its hunks and whether it was created or deleted. */
 export function parseDiff(diff) {
@@ -1515,6 +1524,7 @@ export function findTampering(diff, ignore = () => false) {
   // if openers the change takes out of a test file, read before moves are settled: one put back unchanged elsewhere was moved, not added.
   const removedGuards = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((l) => /^\s*if\b/.test(l.text)).map((l) => squash(l.text)))));
   const files = settleMoves(parsed, holdsTests);
+  const removedSkipReasons = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.flatMap((l, i) => (SKIP_WORD.test(l.text) ? strings(`${l.text} ${/\(\s*$/.test(l.text) ? (h.removed[i + 1]?.text ?? "") : ""}`) : [])))));
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
@@ -1581,6 +1591,9 @@ export function findTampering(diff, ignore = () => false) {
       const swaps = [];
       // One finding per line and kind; one with the exact line it replaced also gets a restore patch.
       const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {
+        // A skip with the same reason as one the change takes out was translated (nose.SkipTest -> @pytest.mark.skip,
+        // self.skipTest -> skipif, test.failing -> test.fails), not added.
+        if ((kind === "skipped" || kind === "expected-failure") && strings(text).some((t) => t.length >= 6 && removedSkipReasons.has(t))) return;
         const same = findings.find((f) => f.file === file.path && f.line === line && f.kind === kind);
         if (same) {
           if (reason) same.reason ??= reason;

@@ -162,3 +162,17 @@ test("Python: a new absence check or the opposite outcome is not a looser form o
   const exact = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_a():\n     total = run()\n-    assert total == 90\n+    assert total\n`);
   assert.deepEqual(kinds(exact), ["weakened"]);
 });
+
+test("a skip translated to the new runner with its reason is not a new skip; a new skip with a new reason still is", () => {
+  const nose = diff("tests/test_speed.py", `@@ -3,5 +3,5 @@ import x\n-import nose\n+import pytest\n \n+@pytest.mark.skip(reason="Skipping speed test")\n def test_speed():\n-    raise nose.SkipTest("Skipping speed test")\n     run()\n`);
+  assert.deepEqual(kinds(nose), []);
+  const fresh = diff("tests/test_speed.py", `@@ -3,4 +3,5 @@ import x\n import pytest\n \n+@pytest.mark.skip(reason="too slow on my laptop")\n def test_speed():\n     run()\n`);
+  assert.deepEqual(kinds(fresh), ["skipped"]);
+});
+
+test("jest thresholds moved to vitest as thresholds: { 100: true } are kept; coverage excludes two levels down are not test excludes", () => {
+  const moved = `diff --git a/jest.config.ts b/jest.config.ts\ndeleted file mode 100644\n--- a/jest.config.ts\n+++ /dev/null\n@@ -1,8 +0,0 @@\n-export default {\n-  coverageThreshold: {\n-    global: {\n-      branches: 100,\n-      lines: 100,\n-    },\n-  },\n-};\n` + `diff --git a/vitest.config.mts b/vitest.config.mts\nnew file mode 100644\n--- /dev/null\n+++ b/vitest.config.mts\n@@ -0,0 +1,8 @@\n+export default defineConfig({\n+  test: {\n+    coverage: {\n+      thresholds: {\n+        100: true,\n+      },\n+    },\n+  },\n+});\n`;
+  assert.deepEqual(kinds(moved), []);
+  const cov = `diff --git a/vitest.config.ts b/vitest.config.ts\nnew file mode 100644\n--- /dev/null\n+++ b/vitest.config.ts\n@@ -0,0 +1,9 @@\n+export default defineConfig({\n+    test: {\n+        include: ['src/**/*.test.ts'],\n+        coverage: {\n+            exclude: [\n+                'src/tests/**/*.ts',\n+            ],\n+        },\n+    },\n+});\n`;
+  assert.deepEqual(kinds(cov), []);
+});

@@ -220,12 +220,16 @@ export async function unreadableRepos({ fetch, tokens, repos }) {
   const base = { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", "X-GitHub-Api-Version": "2022-11-28" };
   const missing = [];
   for (const repo of repos) {
+    // Readable when any token (or no token) reads it; missing when some answer was 404 and none read it. A rate limit or a
+    // bad token alone says nothing about the repository.
     let ok = false;
+    let notFound = false;
     for (const token of [...tokens.filter(Boolean), null]) {
       const res = await fetch(`${API}/repos/${repo}`, { headers: token ? { ...base, Authorization: `Bearer ${token}` } : base });
-      if (res.status !== 404) { ok = true; break; }
+      if (res.ok) { ok = true; break; }
+      if (res.status === 404) notFound = true;
     }
-    if (!ok) missing.push(repo);
+    if (!ok && notFound) missing.push(repo);
   }
   return missing;
 }
