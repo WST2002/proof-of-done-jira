@@ -243,7 +243,7 @@ function Panel() {
     <Stack space="space.150">
       <SectionMessage appearance={head.appearance} title={head.title}>
         {head.body ? <Text>{head.body}</Text> : null}
-        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>If Done is missing from the status menu or a move to Done is refused, this is why.</Text> : null}
+        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>This is why a move to Done is refused, or Done is missing from the status menu.</Text> : null}
         {others.length ? (
           <Stack space="space.050">
             {others.map((p, i) => (
