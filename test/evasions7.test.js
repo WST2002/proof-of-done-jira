@@ -320,3 +320,10 @@ test("an exact number made a narrow band is a heads-up; a band with no real ceil
   const close = diff("test/g.test.ts", `@@ -10,3 +10,3 @@\n test("bearing", () => {\n-  expect(r.bearing).toBeCloseTo(90, 5);\n+  expect(r.bearing).toBeCloseTo(90, 3);\n });\n`);
   assert.deepEqual(kinds(close), ["tolerance(heads-up)"]);
 });
+
+test("an awaited rejects or resolves check made loose is caught like any other", () => {
+  const d = diff("test/a.test.js", `@@ -10,3 +10,3 @@\n   it("bad", async () => {\n-    await expect(add(-1)).rejects.toThrow("negative");\n+    await expect(add(-1)).rejects.toBeDefined();\n   });\n`);
+  assert.deepEqual(kinds(d), ["weakened"]);
+  const ok = diff("test/a.test.js", `@@ -10,3 +10,3 @@\n   it("bad", async () => {\n-    await expect(add(-1)).rejects.toThrow("negative");\n+    await expect(add(-1)).rejects.toThrow(/negative/);\n   });\n`);
+  assert.deepEqual(kinds(ok), []);
+});
