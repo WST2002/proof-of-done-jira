@@ -61,6 +61,7 @@ modules:
         Report the result plainly: if it is not done, list each problem and what to fix.
         When get-test-evidence returns a restore patch for a change, show it as a diff code block and say it puts the exact check back; it is a suggestion to review, never applied for the user.
         Never say a work item is done unless the action says so.
+        The action's done means the check passes, so the work item may move to Done; jiraStatus is where it is now. Name its status as jiraStatus says, never as Done unless jiraStatus is Done.
         Suggest the no-code label only when no pull request is linked. It goes on the Jira work item, never on the pull request.
       conversationStarters:
         - Is this work item really done?

@@ -89,7 +89,7 @@ async function strictEvaluate(key) {
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
     // Read from app storage, never from an issue property: anyone who can edit a work item can write its properties.
     const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
-    return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
+    return overridden ? { ...v, done: true, overridden, message: `Let through by a recorded override: it may move to Done. Reason: ${overridden.reason}` } : v;
   } catch (e) {
     return { done: false, repo, prs: [], problems: [], readFailed: isOutage(e), message: readFailure(hostOf(repo), e) };
   }
@@ -150,35 +150,37 @@ export async function onIssueUpdated(event) {
 }
 
 // Rovo and MCP callers see only work items their own Jira permissions allow, and a typo gets a clear answer.
-async function unseen(key) {
-  if (!key) return "Tell me which work item to check, for example SHOP-12.";
-  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=summary`, { headers: { Accept: "application/json" } });
-  return res.ok ? null : { issueKey: key, found: false, message: `${key} was not found, or you do not have permission to see it.` };
+// Also gives the work item's current Jira status, so an answer never mixes up "the check passes" with "it is in Done".
+async function seen(key) {
+  if (!key) return { missing: "Tell me which work item to check, for example SHOP-12." };
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=status`, { headers: { Accept: "application/json" } });
+  if (!res.ok) return { missing: { issueKey: key, found: false, message: `${key} was not found, or you do not have permission to see it.` } };
+  return { jiraStatus: (await res.json()).fields?.status?.name };
 }
 
 export async function checkDone(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing, jiraStatus } = await seen(key);
   if (missing) return missing;
   // A read-only (GET) action: it checks but saves nothing on the work item.
   const v = await evaluate(key);
-  return { issueKey: key, done: v.done, message: v.message, problems: v.problems, pullRequests: v.prs };
+  return { issueKey: key, jiraStatus, done: v.done, message: v.message, problems: v.problems, pullRequests: v.prs };
 }
 
 // Rovo / MCP: the changes that make the tests prove less, as before → after.
 export async function getTestEvidence(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing, jiraStatus } = await seen(key);
   if (missing) return missing;
   const v = await evaluate(key);
   const evidence = (v.problems ?? []).flatMap((p) => (p.evidence ?? []).map((e) => ({ pr: p.pr, ...e })));
-  return { issueKey: key, done: v.done, summary: evidenceSummary(v.problems ?? []) ?? v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
+  return { issueKey: key, jiraStatus, done: v.done, summary: evidenceSummary(v.problems ?? []) ?? v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
 }
 
 // Rovo / MCP: commit by commit, and where CI turned green after the tests were changed.
 export async function getTestTimeline(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing } = await seen(key);
   if (missing) return missing;
   const { config, token, bitbucketToken } = await settings();
   const repo = repoFor(config, key);
