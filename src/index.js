@@ -14,7 +14,7 @@ import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
-import { afterDone } from "./lib/trigger.js";
+import { afterDone, checkRanForMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
 import { fixTask, pickIssueType } from "./lib/fixtask.js";
@@ -123,6 +123,8 @@ export async function onIssueUpdated(event) {
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
+  const last = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
+  if (!checkRanForMove(last.ok ? (await last.json()).value : null)) return;
   const v = await check(key);
   const action = afterDone(v);
   if (!action) return;
