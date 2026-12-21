@@ -494,7 +494,9 @@ function ciCannotFail(path, hunk) {
     // runs but its name says tests, it is shown as a heads-up.
     if (CI_FILE.test(path) && CAN_FAIL_OFF.test(l.text)) {
       const { body, named } = ciBlock(lines, i);
-      if (runsTests(body)) return out.push({ line: l.line, text: l.text, ...(CHOSEN_TO_FAIL.test(l.text) ? { kind: "ci-can-fail" } : {}) });
+      // A job or step the change adds as a whole, allowed to fail from the start, takes no gate away: shown, not blocked.
+      const fresh = body.length > 0 && body.every((b) => b.sign === "+" || !b.text.trim());
+      if (runsTests(body)) return out.push({ line: l.line, text: l.text, ...(CHOSEN_TO_FAIL.test(l.text) || fresh ? { kind: "ci-can-fail" } : {}) });
       if (!named && TEST_JOB.test(hunk.header)) return out.push({ line: l.line, text: l.text, kind: "ci-can-fail" });
     }
     // A shell block that runs the tests but ends with exit 0, or turns off set -e and never looks at the result.
@@ -997,9 +999,23 @@ const pytestForm = (text) => PYTEST_FORMS.reduce((t, [re, to]) => t.replace(re, 
 // that page): a changed expectation, not a looser check of the same one.
 const ABSENT_CHECK = /\.(?:toHaveCount|toHaveLength)\(\s*0\s*\)|\.(?:toBeNull|toBeUndefined|toBeFalsy)\(\s*\)|\.not\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined)\(\s*\)|\.toBeHidden\(\s*\)/;
 const PRESENT_CHECK = /\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined|toBeTruthy)\(\s*\)/;
+// Rust bools are bools: assert_eq!(x, false) and assert!(!x) are the same check.
+function rustSameBool(text, removed) {
+  const now = /^\s*assert!\(\s*(!?)\s*(.+?)\s*(?:,.*)?\)\s*;?\s*$/.exec(text);
+  if (!now) return false;
+  const want = now[1] ? "false" : "true";
+  return removed.some((r) => {
+    const c = callArgs(r.text, /\bassert_eq!\(/);
+    if (!c || c.args.length < 2) return false;
+    const [a, b] = c.args.map((x) => squash(x));
+    return (a === squash(now[2]) && b === want) || (b === squash(now[2]) && a === want);
+  });
+}
+
 const replacedStrong = (P, text, removed, added = []) => {
   const what = subject(text);
   if (!what) return undefined;
+  if (P.lang === "rs" && rustSameBool(text, removed)) return undefined;
   // A nil check written just before an exact check of the same value (require.NotNil(t, x); assert.Equal(t, want, *x))
   // only guards that check: the exact one is still there.
   const names = (t, w) => new RegExp(`(?<![\\w$])${escape(w)}(?![\\w$])`).test(t);
@@ -1090,10 +1106,10 @@ const removedWithCode = (gone, files) => {
 };
 // A helper, a fixture class or an annotation in a test folder, deleted: it held no test and no check.
 // Settings in a test folder (jest-e2e.json, pytest.ini, a .yaml fixture list) and pytest fixtures (conftest.py) hold no test either.
-const TEST_SETTINGS = /\.(?:json|ini|cfg|toml|ya?ml)$|(^|\/)conftest\.py$/;
+const TEST_SETTINGS = /\.(?:json|ini|cfg|toml|ya?ml)$|(^|\/)conftest\.py$|(^|\/)\.(?:gitkeep|keep|gitignore|gitattributes)$/;
 const deletedSupport = (f) =>
-  f.deleted && isTestFile(f.path) && !SAMPLES.test(f.path) && f.hunks.some((h) => h.removed.length) &&
-  (TEST_SETTINGS.test(f.path) || (Boolean(langOf(f.path)) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)))));
+  f.deleted && isTestFile(f.path) && !SAMPLES.test(f.path) &&
+  ((TEST_SETTINGS.test(f.path) && !f.hunks.some((h) => h.removed.some((r) => h.P.test.test(r.text)))) || (f.hunks.some((h) => h.removed.length) && Boolean(langOf(f.path)) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)))));
 
 // Rust keeps unit tests next to the code, in #[cfg(test)] mod tests: a hunk there is test code. A hunk whose changes all sit
 // above the #[cfg(test)] line is the code part of the file, even when a helper there asserts.
@@ -1574,6 +1590,8 @@ export function findTampering(diff, ignore = () => false) {
         else if (removedWithCode(file, files)) findings.push({ ...at, kind: "removed-feature", text: "" });
         // Data, a helper or a page object in a test folder holds no test; one with checks in it may.
         // A sample in a folder of samples is a test case of its own.
+        // An empty placeholder (.gitkeep) held nothing.
+        else if (!file.hunks.some((h) => h.removed.length) && /(^|\/)\.(?:gitkeep|keep)$/.test(file.path)) continue;
         else if (deletedSupport(file)) findings.push({ ...at, kind: "deleted-support", text: "" });
         else if (tests.length && tests.every((t) => t.off)) findings.push({ ...at, kind: "removed-off", text: tests.map(testLabel).join(", ") });
         else if (tests.length && !lost.length) findings.push({ ...at, kind: "removed-feature-tests", text: tests.map(testLabel).join(", ") });
@@ -1700,7 +1718,8 @@ export function findTampering(diff, ignore = () => false) {
           // Read once per hunk, and only when a retry was added: a rewrite of a large test file stays fast.
           if (retryAdded(file.path, hunk, line, code)) {
             hunk.retriesBefore ??= removed.map((r) => retries(withoutStrings(r.text))).find((n) => !Number.isNaN(n));
-            if (!(hunk.retriesBefore >= retries(code))) add("retry");
+            // A runner config the change creates (the Playwright starter has retries on CI) loosens nothing that ran before: shown.
+            if (!(hunk.retriesBefore >= retries(code))) add("retry", undefined, file.created && TEST_CONFIG.test(file.path) ? { soft: true } : {});
           }
           const limit = timeoutOf(code);
           const quicker = limit && removed.find((r) => timeoutOf(withoutStrings(r.text))?.key === limit.key);
@@ -1759,6 +1778,7 @@ export function findTampering(diff, ignore = () => false) {
             continue;
           }
           if (boolCheck(w.text) && boolCompared(P, { text: w.before }, boolCheck(w.text))) continue;
+          if (P.lang === "rs" && rustSameBool(w.text, [{ text: w.before }])) continue;
           const first = w.lines.find((l) => l.sign === "+") ?? w.lines[0];
           push("weakened", first.line, w.single ? first.text : w.text, w.single ?? w.before, { reason: w.reason, soft: w.soft, patch: Boolean(w.single) });
         }

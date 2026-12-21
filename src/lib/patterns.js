@@ -192,7 +192,7 @@ const TABLES = {
     js: [/^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*(?<=\.(?:skipIf|runIf))\s*\(|^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*\s*(?:\(\s*(?:["'`[]|$|[\w.$]+\s*[,(+)])|`)/],
     py: [/^\s*(?:async\s+)?def\s+test/],
     // Ginkgo: It("...", func() { ... }) and table Entry("...", ...).
-    go: [/^\s*func\s+Test\w*\(/, /^\s*(?:[FPX]?It|[FPX]?Entry|[FPX]?Specify)\(\s*["`]/],
+    go: [/^\s*func\s+(?:Test|Fuzz)\w*\(/, /^\s*(?:[FPX]?It|[FPX]?Entry|[FPX]?Specify)\(\s*["`]/],
     rs: [/^\s*#\[(?:\w+::)*\w*test\b[^\]]*\]/],
     java: [/^\s*public\s+void\s+test\w*\s*\(/],
     jvm: [/@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|Property)\b/],

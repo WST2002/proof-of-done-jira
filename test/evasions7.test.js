@@ -213,3 +213,20 @@ test("JS: a column expected hidden (toHaveCount(0)) now expected visible is a ch
   assert.deepEqual(kinds(js(".toHaveCount(0)", ".toBeVisible()")), []);
   assert.deepEqual(kinds(js(".toHaveCount(3)", ".toBeVisible()")), ["weakened"]);
 });
+
+test("Rust: assert_eq!(x, false) written as assert!(!x) is the same check; a new CI job allowed to fail and retries in a new runner config are heads-ups", () => {
+  const rs = (was, now) => diff("src/util/arr.rs", `@@ -130,3 +130,3 @@ mod tests {\n     let stack = make();\n-        ${was}\n+        ${now}\n`);
+  assert.deepEqual(kinds(rs("assert_eq!(stack.is_negative(), false);", "assert!(!stack.is_negative());")), []);
+  assert.deepEqual(kinds(rs("assert_eq!(stack.len(), 3);", "assert!(stack.len() > 0);")).length, 1);
+  const job = `diff --git a/.github/workflows/e2e.yml b/.github/workflows/e2e.yml\nnew file mode 100644\n--- /dev/null\n+++ b/.github/workflows/e2e.yml\n@@ -0,0 +1,8 @@\n+on: push\n+jobs:\n+  upgrade:\n+    runs-on: ubuntu-latest\n+    continue-on-error: true\n+    steps:\n+      - uses: actions/checkout@v4\n+      - run: npx playwright test\n`;
+  assert.deepEqual(kinds(job), ["ci-can-fail(heads-up)"]);
+  const cfg = `diff --git a/playwright.config.ts b/playwright.config.ts\nnew file mode 100644\n--- /dev/null\n+++ b/playwright.config.ts\n@@ -0,0 +1,4 @@\n+export default defineConfig({\n+  testDir: "./tests",\n+  retries: process.env.CI ? 2 : 0,\n+});\n`;
+  assert.deepEqual(kinds(cfg), ["retry(heads-up)"]);
+});
+
+test("deleting an empty .gitkeep or a .gitignore from a test folder is not a deleted test file", () => {
+  const keep = `diff --git a/tests/.gitkeep b/tests/.gitkeep\ndeleted file mode 100644\n--- a/tests/.gitkeep\n+++ /dev/null\n`;
+  assert.deepEqual(kinds(keep), []);
+  const ignore = `diff --git a/tests/Functional/.gitignore b/tests/Functional/.gitignore\ndeleted file mode 100644\n--- a/tests/Functional/.gitignore\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-*\n-!.gitignore\n`;
+  assert.deepEqual(kinds(ignore).filter((k) => k === "deleted-file"), []);
+});
