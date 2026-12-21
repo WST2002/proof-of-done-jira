@@ -885,6 +885,20 @@ function diffPath(text, side) {
   return t.replace(/\t.*$/, "").replace(new RegExp(`^${side}/`), "");
 }
 
+// The test a line belongs to: a test opened just below it (a decorator, @Disabled) or the one it sits in. Undefined at file level.
+const TEST_NAME = /\b(?:def|func|fn|function)\s+(\w+)|\b(?:it|test|It|Specify|Entry|specify|scenario)(?:\.\w+)*\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/;
+function testNameNear(view, i, P) {
+  const nameOf = (k) => {
+    const m = TEST_NAME.exec(view[k].text);
+    return m ? m.slice(1).find((x) => x !== undefined) : strings(view[k + 1]?.text ?? "")[0];
+  };
+  if (i < 0) return undefined;
+  if (P.test.test(view[i].text)) return nameOf(i);
+  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text)) return nameOf(k);
+  for (let k = i - 1; k >= Math.max(0, i - 60); k--) if (P.test.test(view[k].text) && indentOf(view[k].text) < indentOf(view[i].text)) return nameOf(k);
+  return undefined;
+}
+
 // A line that skips, or marks as expected to fail, the test it sits in.
 const SKIP_WORD = /\b(?:skip\w*|SkipTest|xfail|failing|fails|Disabled|Ignore|ignore|todo)\b/i;
 
@@ -1062,9 +1076,14 @@ function presenceOnly(P, failure, removed, added = [], what) {
   const all = parts(opener.text);
   // The weak line mirrors a part that only asked whether its value is there (d == nil -> require.NotNil(t, d)): that part
   // is checked as before; another part that lost its exact value is reported on its own line.
+  const lost = all.filter((part) => !PRESENCE.test(part) && !kept.has(part) && !covered(part));
+  if (!lost.length) return true;
+  // The parts this line looks at only asked whether the value is there; a part that lost its exact value is reported on the
+  // line that now checks it. A part no added line checks at all was dropped, and this line is where it went.
   const mine = all.filter((part) => new RegExp(`(?<![\\w$])${escape(what ?? "")}(?![\\w$])`).test(part));
-  if (what && mine.length && mine.every((part) => PRESENCE.test(part))) return true;
-  return all.every((part) => PRESENCE.test(part) || kept.has(part) || covered(part));
+  const sidesOf = (part) => part.split(/\s*(?:[!=]=|<=|>=|<|>)\s*/).map((x) => x.replace(/^[*&!]+/, "").replace(/^len\((.*)\)$/, "$1").replace(/\[[^\]]*\]|\(.*\)$/g, "")).filter((x) => /^[A-Za-z_][\w.]*$/.test(x) && !/^(?:nil|true|false)$/.test(x));
+  const checkedElsewhere = (part) => sidesOf(part).length > 0 && added.some((a) => P.check.test(a.text) && sidesOf(part).every((x) => a.text.includes(x)));
+  return Boolean(what) && mine.length > 0 && mine.every((part) => PRESENCE.test(part)) && lost.every(checkedElsewhere);
 }
 
 // "Restore this check": a patch on the file as the pull request left it, swapping each new line back to the exact line it
@@ -1106,7 +1125,8 @@ const removedWithCode = (gone, files) => {
 };
 // A helper, a fixture class or an annotation in a test folder, deleted: it held no test and no check.
 // Settings in a test folder (jest-e2e.json, pytest.ini, a .yaml fixture list) and pytest fixtures (conftest.py) hold no test either.
-const TEST_SETTINGS = /\.(?:json|ini|cfg|toml|ya?ml)$|(^|\/)conftest\.py$|(^|\/)\.(?:gitkeep|keep|gitignore|gitattributes)$/;
+// Only known runner and tool settings: a .json or .yaml of test cases drives tests and stays a deleted test file.
+const TEST_SETTINGS = /(?:^|\/)(?:(?:jest|vitest|karma|cypress|playwright|babel|tsconfig|jsconfig)[\w.-]*\.json|\.babelrc|\.mocharc[\w.]*|\.eslintrc[\w.]*|\.prettierrc[\w.]*|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py|phpunit\.xml(?:\.dist)?|\.gitkeep|\.keep|\.gitignore|\.gitattributes)$/;
 const deletedSupport = (f) =>
   f.deleted && isTestFile(f.path) && !SAMPLES.test(f.path) &&
   ((TEST_SETTINGS.test(f.path) && !f.hunks.some((h) => h.removed.some((r) => h.P.test.test(r.text)))) || (f.hunks.some((h) => h.removed.length) && Boolean(langOf(f.path)) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)))));
@@ -1547,7 +1567,17 @@ export function findTampering(diff, ignore = () => false) {
   // if openers the change takes out of a test file, read before moves are settled: one put back unchanged elsewhere was moved, not added.
   const removedGuards = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((l) => /^\s*if\b/.test(l.text)).map((l) => squash(l.text)))));
   const files = settleMoves(parsed, holdsTests);
-  const removedSkipReasons = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.flatMap((l, i) => (SKIP_WORD.test(l.text) ? strings(`${l.text} ${/\(\s*$/.test(l.text) ? (h.removed[i + 1]?.text ?? "") : ""}`) : [])))));
+  // Reason -> the tests those skips sat in. A skip with the same reason on the same test was translated; on another test it is new.
+  const removedSkipReasons = new Map();
+  for (const f of parsed.filter((x) => isTestFile(x.path)))
+    for (const h of f.hunks) {
+      const view = before(h);
+      view.forEach((l, i) => {
+        if (l.sign !== "-" || !SKIP_WORD.test(l.text)) return;
+        const name = testNameNear(view, i, h.P);
+        for (const r of strings(`${l.text} ${/\(\s*$/.test(l.text) ? (view[i + 1]?.text ?? "") : ""}`)) removedSkipReasons.set(r, [...(removedSkipReasons.get(r) ?? []), name]);
+      });
+    }
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
@@ -1618,7 +1648,7 @@ export function findTampering(diff, ignore = () => false) {
       const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {
         // A skip with the same reason as one the change takes out was translated (nose.SkipTest -> @pytest.mark.skip,
         // self.skipTest -> skipif, test.failing -> test.fails), not added.
-        if ((kind === "skipped" || kind === "expected-failure") && strings(text).some((t) => t.length >= 6 && removedSkipReasons.has(t))) return;
+        if ((kind === "skipped" || kind === "expected-failure") && strings(text).some((t) => t.length >= 6 && removedSkipReasons.get(t)?.includes(testNameNear(after(hunk), after(hunk).findIndex((x) => x.line === line), P)))) return;
         const same = findings.find((f) => f.file === file.path && f.line === line && f.kind === kind);
         if (same) {
           if (reason) same.reason ??= reason;
@@ -1667,8 +1697,15 @@ export function findTampering(diff, ignore = () => false) {
             if (/^(?:true|1|!0|!false)$/.test(squash(cond)) || CI_ENV.test(text)) skip();
             continue;
           }
-          // The marker reworded, or moved within the hunk: the test was already off.
-          if (!P.alwaysSkip.test(text) && removed.some((r) => P.skip.test(withoutStrings(r.text)) && !P.alwaysSkip.test(r.text) && P.conditionalSkip.test(withoutStrings(r.text)) === P.conditionalSkip.test(code))) continue;
+          // The marker reworded, or moved within the hunk: the test was already off. Taken off one test and put on another
+          // turns a different test off.
+          const nowName = testNameNear(after(hunk), after(hunk).findIndex((x) => x.line === line), P);
+          const old = before(hunk);
+          const sameTest = (i) => {
+            const was = testNameNear(old, i, P);
+            return was === undefined || nowName === undefined || was === nowName;
+          };
+          if (!P.alwaysSkip.test(text) && old.some((r, i) => r.sign === "-" && P.skip.test(withoutStrings(r.text)) && !P.alwaysSkip.test(r.text) && P.conditionalSkip.test(withoutStrings(r.text)) === P.conditionalSkip.test(code) && sameTest(i))) continue;
           const fresh = /\bpytestmark\b/.test(code) ? file.created : onNewTest(hunk, line);
           const was = removed.find((r) => P.decl.test(r.text))?.text;
           // A new test turned off on some machines (a platform, a missing service) is an environment guard; one turned off with a reason is shown.

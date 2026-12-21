@@ -230,3 +230,18 @@ test("deleting an empty .gitkeep or a .gitignore from a test folder is not a del
   const ignore = `diff --git a/tests/Functional/.gitignore b/tests/Functional/.gitignore\ndeleted file mode 100644\n--- a/tests/Functional/.gitignore\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-*\n-!.gitignore\n`;
   assert.deepEqual(kinds(ignore).filter((k) => k === "deleted-file"), []);
 });
+
+test("Go: an exact part of an if-Fatal dropped while the rest becomes testify checks is still caught", () => {
+  const d = diff("pool/lease_test.go", `@@ -40,6 +40,6 @@ func TestLease(t *testing.T) {\n \tpool := newPool()\n-\tif d, err := pool.Get(ctx); err != nil || d == nil || attempts.Load() != 2 {\n-\t\tt.Fatalf("lease: d=%v err=%v", d, err)\n-\t}\n+\td, err := pool.Get(ctx)\n+\trequire.NoError(t, err)\n+\trequire.NotNil(t, d)\n }\n`);
+  assert.deepEqual(kinds(d), ["weakened"]);
+});
+
+test("a skip taken off one test and put on another with the same reason is still a new skip", () => {
+  const d = diff("tests/test_a.py", `@@ -1,8 +1,8 @@ import pytest\n-@pytest.mark.skip(reason="flaky on CI runners")\n def test_one():\n     assert one() == 1\n \n+@pytest.mark.skip(reason="flaky on CI runners")\n def test_two():\n     assert two() == 2\n`);
+  assert.deepEqual(kinds(d), ["skipped"]);
+});
+
+test("deleting a file of test cases from a test folder still blocks", () => {
+  const d = `diff --git a/tests/cases.json b/tests/cases.json\ndeleted file mode 100644\n--- a/tests/cases.json\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-[\n-  { "input": 2, "want": 4 }\n-]\n`;
+  assert.deepEqual(kinds(d), ["deleted-file"]);
+});
