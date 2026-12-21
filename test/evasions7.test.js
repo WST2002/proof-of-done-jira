@@ -283,3 +283,9 @@ test("a check moved into a loop over nothing, a removed expect.assertions before
   assert.deepEqual(kinds(py("assert total() == pytest.approx(10.45)")), []);
   assert.deepEqual(kinds(py("for case in []:\n+        assert total() == 10.45")), ["guarded"]);
 });
+
+test("the new check-count finding has a description, a reason and a next step", async () => {
+  const w = await import("../src/lib/words.js");
+  const f = { kind: "count-removed", file: "test/a.test.js", line: 3, text: "x", before: "expect.assertions(1);" };
+  assert.ok(w.says(f) && w.why(f) && w.did(f) && w.step(f));
+});
