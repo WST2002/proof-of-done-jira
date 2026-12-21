@@ -94,3 +94,24 @@ test("an ignore entry rewritten more narrowly is not a new exclusion; a new fold
   assert.deepEqual(kinds(cfg(`-    '__tests__/utils/test-helpers',\n+    'src/__tests__/utils/test-helpers',`)), []);
   assert.deepEqual(kinds(cfg(`+    'src/payments/',`)), ["excluded"]);
 });
+
+test("Go: one if-Fatal split into testify checks of each part is the same check; a part that loses its exact value is weaker", () => {
+  const go = (cond, added) => diff("pool/lease_test.go", `@@ -40,6 +40,6 @@ func TestLease(t *testing.T) {\n \tpool := newPool()\n-\tif d, err := pool.Get(ctx); ${cond} {\n-\t\tt.Fatalf("lease: d=%v err=%v attempts=%d", d, err, attempts.Load())\n-\t}\n${added}\n }\n`);
+  const split = "+\td, err := pool.Get(ctx)\n+\trequire.NoError(t, err)\n+\trequire.NotNil(t, d)\n+\trequire.Equal(t, int32(2), attempts.Load())";
+  assert.deepEqual(kinds(go("err != nil || d == nil || attempts.Load() != 2", split)), []);
+  const lost = "+\td, err := pool.Get(ctx)\n+\trequire.NoError(t, err)\n+\trequire.NotNil(t, d)\n+\trequire.NotZero(t, attempts.Load())";
+  assert.deepEqual(kinds(go("err != nil || d == nil || attempts.Load() != 2", lost)), ["weakened"]);
+  const nested = diff("store/store_test.go", `@@ -10,6 +10,6 @@ func TestGet(t *testing.T) {\n \tfetched, err := st.Get(ctx)\n-\tif tc.wantErr == "" && (fetched.Transcript == nil || fetched.Owner == nil) {\n-\t\tt.Errorf("slices = %v / %v, want non-nil", fetched.Transcript, fetched.Owner)\n+\tif tc.wantErr == "" {\n+\t\tassert.NotNil(t, fetched.Transcript)\n+\t\tassert.NotNil(t, fetched.Owner)\n \t}\n }\n`);
+  assert.deepEqual(kinds(nested), []);
+});
+
+test("Go: if x == nil || *x != 5 { t.Fatal } made into require.NotNil(t, x) alone is weaker", () => {
+  const d = diff("calc/calc_test.go", `@@ -10,5 +10,3 @@ func TestCalc(t *testing.T) {\n \tx := Calc()\n-\tif x == nil || *x != 5 {\n-\t\tt.Fatalf("calc = %v", x)\n-\t}\n+\trequire.NotNil(t, x)\n }\n`);
+  assert.deepEqual(kinds(d), ["weakened"]);
+});
+
+test("Python: assertEqual(f(a, b), True) made into assert f(a, b) is a heads-up, as with assertTrue", () => {
+  const py = (added) => diff("test/test_file.py", `@@ -195,3 +195,3 @@ def test_download(self):\n     file.GetContentFile(fileOut)\n-    self.assertEqual(filecmp.cmp(contentFile, fileOut), True)\n+    ${added}\n`);
+  assert.deepEqual(kinds(py("assert filecmp.cmp(contentFile, fileOut)")), ["bool-loosened(heads-up)"]);
+  assert.deepEqual(kinds(py(`assert filecmp.cmp(contentFile, fileOut), "files differ"`)), ["bool-loosened(heads-up)"]);
+});

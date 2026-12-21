@@ -128,7 +128,7 @@ const TABLES = {
       /\bsinon\.assert\.(?!pass\b)\w+\(|\.(?:toHaveText|toHaveValue|toHaveValues|toHaveURL|toHaveCount|toHaveTitle|toHaveClass|toHaveId)\(\s*[^\s)]|\.toHaveAttribute\(\s*[^,)]+,\s*[^\s)]/,
       /\.should\(\s*["'](?:have\.text|eq|equal|deep\.equal|have\.value|contain|contain\.text|have\.length|include|match)["']\s*,|\.should\(\s*""\s*,/,
     ],
-    py: [/\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Not)?In\(|\bassert(?:Raises\w*|Count\w*|Regex|DictContains\w*)\s*\(|\bpytest\.raises\(\s*(?!(?:Exception|BaseException)\s*\))\w|\.assert_(?:called_(?:once_)?with|has_calls|any_call|called_once|not_called)\(/],
+    py: [/\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Not)?In\(|\bassert\s+(?:not\s+)?["'\w].*\s(?:not\s+)?in\s+[\w(]|\bassert(?:Raises\w*|Count\w*|Regex|DictContains\w*)\s*\(|\bpytest\.raises\(\s*(?!(?:Exception|BaseException)\s*\))\w|\.assert_(?:called_(?:once_)?with|has_calls|any_call|called_once|not_called)\(/],
     jvm: [
       /\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Throws\w*|Same|ArrayEquals|LinesMatch|FailsWith)\b\s*[(<]|\.(?:isEqualTo|containsExactly\w*|containsOnly|hasSize|isSameAs|hasMessage\w*)\(/,
       /\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.\s*\w+\(|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(/,
@@ -139,7 +139,7 @@ const TABLES = {
       /\bAssert\.That\(.*\b(?:Is|Has|Does)\.(?:EqualTo|SameAs|EquivalentTo|Empty|Null|Count|Exactly|Matches|StartWith|EndWith|Contain|Member)\b|\bAssert\w*\s*\(?.*(?:==|!=|Equal)|\.Should\(\)\.(?:Be|Equal|BeEquivalentTo|HaveCount)\(/,
     ],
     go: [
-      /\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\b(?:assert|require)\.(?:Equal\w*|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b/,
+      /\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\b(?:assert|require)\.(?:Equal\w*|NotEqual\w*|NotContains|NotSame|NotRegexp|NotSubset|NotErrorIs|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b/,
       /\bassert\w*\s*\(?.*(?:==|!=|Equal)/,
     ],
     rs: [/\bassert_(?:eq|ne|matches)!\(|\bassert\w*!\s*\(?.*(?:==|!=)/],

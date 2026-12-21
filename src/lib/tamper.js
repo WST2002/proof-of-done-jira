@@ -925,7 +925,7 @@ function subject(text) {
   const len = /\bassert\s+(?:len|isinstance)\(\s*([\w.]+)/.exec(text);
   if (len) return len[1];
   // assert.ok(x) / assertTrue(x) / assertNotNull(x) / Python assert x: the first name the assertion looks at.
-  const call = /\b(?:assert|self\.assert|assert)\w*(?:\.ok)?\(\s*(?:await\s+)?(\$?[\w.]+)/.exec(text) ?? /\bassert\s+(?:await\s+)?([\w.]+)/.exec(text);
+  const call = /\b(?:assert|self\.assert|assert)\w*(?:\.ok)?\(\s*(?:await\s+)?(\$?[\w.]+)/.exec(text) ?? /\bassert\s+(?:not\s+)?(?:await\s+)?\(?\s*([\w.]+)/.exec(text);
   return call?.[1];
 }
 
@@ -934,27 +934,51 @@ const replacedStrong = (P, text, removed, added = []) => {
   if (!what) return undefined;
   // A nil check written just before an exact check of the same value (require.NotNil(t, x); assert.Equal(t, want, *x))
   // only guards that check: the exact one is still there.
-  if (added.some((a) => a.text !== text && P.strong.test(a.text) && a.text.includes(what))) return undefined;
+  const names = (t, w) => new RegExp(`(?<![\\w$])${escape(w)}(?![\\w$])`).test(t);
+  if (added.some((a) => a.text !== text && P.strong.test(a.text) && names(a.text, what))) return undefined;
   const assigned = new RegExp(`\\b(?:const|let|var)\\s+${escape(what)}\\s*=\\s*(.+?);?\\s*$`);
   const alias = added.map((a) => assigned.exec(a.text)?.[1]?.trim()).find(Boolean);
   // The same value read another way (totals["food"] and totals.get("food"), x.value and x.unwrap()): compare what comes before
   // the accessor. A check such as .includes() or .has() asks something else, so it is not stripped.
   const base = /\.(?:get|at|item|items|value|values|unwrap|expect|to_string|toString|text|json|data|body|result|first|last)$/.test(what) ? what.replace(/\.\w+$/, "") : undefined;
-  const was = removed.find((r) => P.strong.test(r.text) && (r.text.includes(what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && r.text.includes(base)));
-  return was && !presenceOnly(was, removed) ? was : undefined;
+  const was = removed.find((r) => P.strong.test(r.text) && (names(r.text, what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && names(r.text, base)));
+  return was && !presenceOnly(P, was, removed, added, what) ? was : undefined;
 };
 
 // Go: a failure call is only as strict as the if around it. if key == "" { t.Fatal("no key") } asks only whether there is
 // a value, so assert.NotEmpty(t, key) checks the same; if got != 4 { t.Fatalf(...) } is exact.
-const PRESENCE = /^!?\(?[\w.[\]()*]+\)?$|^[\w.[\]()*]+\s*[!=]=\s*(?:nil|""|true|false|0|[\w.]*\.Nil)$|^len\([\w.[\]]+\)\s*(?:==\s*0|<\s*1|<=\s*0|!=\s*0|>\s*0)$/;
-function presenceOnly(failure, removed) {
+// A part with no comparison (a call, a map lookup, a negation), or one compared only with a zero value (nil, "", 0, false).
+const PRESENCE = /^!?[^=!<>]+$|^[^=!<>]+[!=]=\s*(?:nil|""|true|false|0|[\w.]*\.Nil)$|^len\([^()]+\)\s*(?:==\s*0|<\s*1|<=\s*0|!=\s*0|>\s*0)$/;
+// One part of a condition, without the brackets that belonged to the whole: "(a == nil" and "b == nil)" from "(a == nil || b == nil)".
+function unwrap(part) {
+  let x = part.trim();
+  const count = (c) => x.split(c).length - 1;
+  while (x.startsWith("(") && count("(") > count(")")) x = x.slice(1).trim();
+  while (x.endsWith(")") && count(")") > count("(")) x = x.slice(0, -1).trim();
+  return /^\((.*)\)$/.test(x) && count("(") === count(")") ? x.slice(1, -1).trim() : x;
+}
+function presenceOnly(P, failure, removed, added = [], what) {
   if (!FAIL_CALL.test(failure.text)) return false;
   const at = removed.indexOf(failure);
   const opener = removed.slice(0, at).reverse().find((r) => /^\s*if\b.*\{\s*$/.test(r.text));
   if (!opener || indentOf(opener.text) >= indentOf(failure.text)) return false;
-  const cond = opener.text.trim().replace(/^if\s+/, "").replace(/\s*\{$/, "");
-  if (cond.includes(";")) return false;
-  return cond.split(/\s*(?:\|\||&&)\s*/).every((part) => PRESENCE.test(part.trim()));
+  // if err := run(); err != nil || !msg.acked: the part before ";" only sets err up.
+  const parts = (t) => t.trim().replace(/^if\s+/, "").replace(/\s*\{$/, "").replace(/^[^;]*;\s*/, "").split(/\s*(?:\|\||&&)\s*/).map(unwrap);
+  // A condition the new code keeps in its own if around the check (if tc.wantLinked && ... { require.NotZero(...) }) is still there.
+  const kept = new Set(added.filter((a) => /^\s*if\b.*\{\s*$/.test(a.text)).flatMap((a) => parts(a.text)));
+  // An exact part (state != StateClosed) now checked by an exact assertion of its own (assert.Equal(t, StateClosed, state)).
+  const exactLines = added.filter((a) => P.strong.test(a.text)).map((a) => a.text);
+  const covered = (part) => {
+    // The names compared: len(x) and x[0] look at x, a call f(a) at f; numbers and strings are the expected values.
+    const sides = part.split(/\s*(?:[!=]=|<=|>=|<|>)\s*/).map((x) => x.replace(/^[*&!]+/, "").replace(/^len\((.*)\)$/, "$1").replace(/\[[^\]]*\]|\(.*\)$/g, "")).filter((x) => /^[A-Za-z_][\w.]*$/.test(x) && !/^(?:nil|true|false)$/.test(x));
+    return sides.length > 0 && exactLines.some((t) => sides.every((x) => t.includes(x)));
+  };
+  const all = parts(opener.text);
+  // The weak line mirrors a part that only asked whether its value is there (d == nil -> require.NotNil(t, d)): that part
+  // is checked as before; another part that lost its exact value is reported on its own line.
+  const mine = all.filter((part) => new RegExp(`(?<![\\w$])${escape(what ?? "")}(?![\\w$])`).test(part));
+  if (what && mine.length && mine.every((part) => PRESENCE.test(part))) return true;
+  return all.every((part) => PRESENCE.test(part) || kept.has(part) || covered(part));
 }
 
 // "Restore this check": a patch on the file as the pull request left it, swapping each new line back to the exact line it
@@ -1020,8 +1044,20 @@ function boolCheck(text) {
     const c = callArgs(text, re);
     if (c && c.args[0]) return { expr: c.args[0], truthy };
   }
-  const py = /^\s*assert\s+(not\s+)?([^=!<>,]+?)\s*$/.exec(text);
-  return py ? { expr: py[2], truthy: !py[1] } : undefined;
+  // Python assert x / assert not x, with a call's commas inside its brackets (assert filecmp.cmp(a, b)); a message after a
+  // top-level comma is not part of what is checked.
+  const py = /^\s*assert\s+(not\s+)?(.+?)\s*$/.exec(text);
+  if (!py) return undefined;
+  let depth = 0, end = py[2].length;
+  const plain = withoutStrings(py[2]);
+  for (let i = 0; i < plain.length; i++) {
+    if ("([{".includes(plain[i])) depth++;
+    else if (")]}".includes(plain[i])) depth--;
+    else if (plain[i] === "," && depth === 0) { end = i; break; }
+  }
+  const expr = py[2].slice(0, end).trim();
+  if (/[=!<>]=|[<>]|\s(?:not\s+)?in\s|\sis\s|\b(?:and|or)\b/.test(withoutStrings(expr).replace(/\([^()]*\)/g, "()"))) return undefined;
+  return { expr, truthy: !py[1] };
 }
 // The old line compared that same value with the matching literal and nothing else.
 const BOOL_WORDS = /\$this->|\b(?:self|this)\b|\bexpect\b|\bassert\w*|\bAssert\b|\w*Equals?\b|\bto(?:Be|Equal|StrictEqual)\b|\b(?:True|False|true|false)\b|\W/g;
