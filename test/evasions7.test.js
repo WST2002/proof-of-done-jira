@@ -430,3 +430,15 @@ test("review round: a long rewrite of thousands of checks is read in well under 
   diff("test/big.test.js", `@@ -1,4002 +1,4002 @@\n it('x', () => {\n${rem.join("\n")}\n${add.join("\n")}\n });\n`);
   assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
 });
+
+test("a Jenkins catchError on one line, a Makefile test recipe made a no-op, and a test file renamed out of the runner are caught", () => {
+  const jenkins = diff("Jenkinsfile", `@@ -1,5 +1,5 @@\n stage('Test') {\n   steps {\n-    sh 'npm test'\n+    catchError(buildResult: 'SUCCESS') { sh 'npm test' }\n   }\n`);
+  assert.deepEqual(kinds(jenkins), ["ci-cannot-fail"]);
+  const make = diff("Makefile", `@@ -1,2 +1,2 @@\n test:\n-\tgo test ./...\n+\t@echo skipping\n`);
+  assert.deepEqual(kinds(make), ["ci-cannot-fail"]);
+  const honestMake = diff("Makefile", `@@ -1,2 +1,3 @@\n test:\n+\t@echo running tests\n \tgo test ./...\n`);
+  assert.deepEqual(kinds(honestMake), []);
+  const renamed = findTampering("diff --git a/src/cart.test.js b/src/cart.data.js\nsimilarity index 90%\nrename from src/cart.test.js\nrename to src/cart.data.js\n--- a/src/cart.test.js\n+++ b/src/cart.data.js\n@@ -1,3 +1,3 @@\n test('total', () => {\n   expect(total()).toBe(30);\n });\n");
+  assert.deepEqual(renamed.map((f) => [f.kind, f.reason, Boolean(f.soft)]), [["deleted-file", "renamed-out", false]]);
+  assert.deepEqual(findTampering("diff --git a/src/cart.test.js b/src/cart.spec.js\nsimilarity index 100%\nrename from src/cart.test.js\nrename to src/cart.spec.js\n"), []);
+});

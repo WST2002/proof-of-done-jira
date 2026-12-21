@@ -603,11 +603,16 @@ function ciCannotFail(path, hunk) {
       return;
     }
     // Jenkins: catchError(buildResult: 'SUCCESS') around the tests keeps the build green when they fail.
-    if (CATCH_SUCCESS.test(l.text) && blockAfter(lines, i, indentOf(l.text) + 1).some((b) => TEST_CMD.test(b.text))) return out.push({ line: l.line, text: l.text });
+    if (CATCH_SUCCESS.test(l.text) && (TEST_CMD.test(l.text.slice(l.text.indexOf("{"))) && l.text.includes("{") || blockAfter(lines, i, indentOf(l.text) + 1).some((b) => TEST_CMD.test(b.text)))) return out.push({ line: l.line, text: l.text });
     // Makefile: a "-" in front of a recipe line tells make to carry on when it fails.
     const plain = l.text.replace(/^(\t[@+]*)-/, "$1").trim();
     if (MAKEFILE.test(path) && /^\t[@+]*-/.test(l.text) && TEST_CMD.test(plain)) {
       const was = removed.find((r) => r.text.trim().replace(/^[@+]*/, "") === plain.replace(/^[@+]*/, ""));
+      if (was) return out.push({ line: l.line, text: l.text, before: was.text });
+    }
+    // Makefile: the recipe that ran the tests replaced by one that only prints or does nothing, while no line here runs them.
+    if (MAKEFILE.test(path) && /^\t[@+-]*\s*(?:echo\b|true\s*$|:\s*$|exit\s+0\b)/.test(l.text) && !hunk.added.some((a) => TEST_CMD.test(a.text) && !NEUTRALIZE.test(a.text))) {
+      const was = removed.find((r) => /^\t/.test(r.text) && TEST_CMD.test(r.text) && !NEUTRALIZE.test(r.text));
       if (was) return out.push({ line: l.line, text: l.text, before: was.text });
     }
     // tox: ignore_outcome = true turns a failing test environment into a pass.
@@ -1006,6 +1011,7 @@ export function parseDiff(diff) {
     } else if (!file) continue;
     else if (raw.startsWith("new file mode")) file.created = true;
     else if (raw.startsWith("deleted file mode")) file.deleted = true;
+    else if (raw.startsWith("rename from ")) file.from = raw.slice(12).replace(/\r$/, "");
     else if (raw.startsWith("+++ ") && !raw.startsWith("+++ /dev/null")) file.path = diffPath(raw.slice(4), "b");
     else if (raw.startsWith("@@")) {
       line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
@@ -1792,6 +1798,12 @@ export function findTampering(diff, ignore = () => false) {
   for (const file of files) {
     const testFile = isTestFile(file.path) || file.hunks.some((h) => rustTests(file.path, h));
     const at = { file: file.path, line: null };
+    // A test file renamed to a name the test runner does not collect (cart.test.js -> cart.helper.js): its tests stop running.
+    // When the diff shows tests in it, it blocks; a bare rename is shown.
+    if (file.from && isTestFile(file.from) && !testFile && !SAMPLES.test(file.path)) {
+      const shown = file.hunks.some((h) => h.lines.some((l) => l.sign !== "-" && h.P.test.test(l.text)));
+      findings.push({ ...at, kind: "deleted-file", reason: "renamed-out", text: file.from, ...(shown ? {} : { soft: true }) });
+    }
     if (file.deleted) {
       if (isTestFile(file.path)) {
         const tests = file.hunks.flatMap((h) => testChanges(h).removed);

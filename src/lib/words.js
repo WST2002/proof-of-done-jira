@@ -69,6 +69,7 @@ export const DESCRIBE = {
   "paths-ignored": "leaves changed code paths out of the CI run",
   "global-mock": "adds a mock to a setup file, so it applies to every test",
   "tests-replaced": "removes tests while the same pull request adds tests for the same code",
+  "renamed-out": "renames a test file to a name the test runner does not pick up",
   "setup-check": "takes out a setup step together with its error check",
 };
 
@@ -114,11 +115,13 @@ const WHY = {
   piped: "The shell reports the result of the last program in the pipe, so failing tests still look green. Add set -o pipefail, or shell: bash in GitHub Actions.",
   "not-on-prs": "The tests run only after the merge or on a schedule, so a pull request that breaks them still goes green.",
   "global-mock": "The mock sits in a file that runs before every test, so none of them checks the real code any more.",
+  "renamed-out": "The test runner only collects files named like tests, so every test in this file stopped running.",
 };
 
 // The same, as something a commit did.
 const DID = {
   "deleted-file": "deleted a test file",
+  "renamed-out": "renamed a test file so its tests no longer run",
   "removed-tests": "removed tests",
   "removed-assertions": "took out exact checks",
   suppressed: "hid an error or warning",
@@ -160,6 +163,7 @@ export const isCount = (f) => COUNTED.has(f.kind) && /^\d+$/.test(f.text ?? "");
 
 const REMOVE_LINE = "Remove this line so the test runs again, then fix what fails.";
 const STEP = {
+  "renamed-out": "Give the file a test name again (like the one it had), then fix what fails.",
   "deleted-file": "Put the file back. If its tests live on somewhere else, keep their names so they can be matched.",
   "removed-tests": "Put these tests back, then fix what fails.",
   "removed-assertions": "Put these checks back, then fix what fails.",
