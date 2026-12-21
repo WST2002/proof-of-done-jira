@@ -9,7 +9,7 @@ import { weakerChecks } from "./strength.js";
 import { stubbedSubjects } from "./stubbed.js";
 import { ANNOTATION, after, before, testChanges } from "./tests.js";
 import { langOf, patternsFor } from "./patterns.js";
-import { HASH_COMMENTS, blockAfter, callArgs, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
+import { HASH_COMMENTS, blockAfter, callArgs, depthOf, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
 
 // A file named like a production class (ConnectionSpec.kt) is code: Kotlin and Scala specs count by their test folder.
 const TEST_FILE = [
@@ -929,13 +929,43 @@ function subject(text) {
   return call?.[1];
 }
 
+// Added lines joined into whole statements: a call split over lines (assert.deepEqual(\n a,\n b,\n)) reads as one.
+// A statement left open is closed after a few lines, so a stray bracket never joins the rest of the file.
+const STATEMENT_LINES = 12;
+const statementCache = new WeakMap();
+function statements(added) {
+  if (statementCache.has(added)) return statementCache.get(added);
+  const out = [];
+  let open = null, depth = 0, count = 0;
+  for (const a of added) {
+    const t = a.text.trim();
+    open = open === null ? t : `${open} ${t}`;
+    depth += depthOf(t);
+    count++;
+    if (depth <= 0 || count >= STATEMENT_LINES) { out.push(open); open = null; depth = 0; count = 0; }
+  }
+  if (open !== null) out.push(open);
+  statementCache.set(added, out);
+  return out;
+}
+// The plain pytest form of a unittest check.
+const PYTEST_FORMS = [
+  [/^(\s*)self\.assertIsInstance\((.+),\s*([\w.]+)\)\s*$/, "$1assert isinstance($2, $3)"],
+  [/^(\s*)self\.assertTrue\((.+)\)\s*$/, "$1assert $2"],
+  [/^(\s*)self\.assertFalse\((.+)\)\s*$/, "$1assert not $2"],
+  [/^(\s*)self\.assertIsNone\((.+)\)\s*$/, "$1assert $2 is None"],
+  [/^(\s*)self\.assertIsNotNone\((.+)\)\s*$/, "$1assert $2 is not None"],
+];
+const pytestForm = (text) => PYTEST_FORMS.reduce((t, [re, to]) => t.replace(re, to), text);
 const replacedStrong = (P, text, removed, added = []) => {
   const what = subject(text);
   if (!what) return undefined;
   // A nil check written just before an exact check of the same value (require.NotNil(t, x); assert.Equal(t, want, *x))
   // only guards that check: the exact one is still there.
   const names = (t, w) => new RegExp(`(?<![\\w$])${escape(w)}(?![\\w$])`).test(t);
-  if (added.some((a) => a.text !== text && P.strong.test(a.text) && names(a.text, what))) return undefined;
+  if (statements(added).some((a) => a !== text.trim() && P.strong.test(a) && names(a, what))) return undefined;
+  // unittest written as plain pytest: self.assertIsInstance(x, T) is assert isinstance(x, T), the same check.
+  if (P.lang === "py" && removed.some((r) => squash(pytestForm(r.text)) === squash(text))) return undefined;
   const assigned = new RegExp(`\\b(?:const|let|var)\\s+${escape(what)}\\s*=\\s*(.+?);?\\s*$`);
   const alias = added.map((a) => assigned.exec(a.text)?.[1]?.trim()).find(Boolean);
   // The same value read another way (totals["food"] and totals.get("food"), x.value and x.unwrap()): compare what comes before

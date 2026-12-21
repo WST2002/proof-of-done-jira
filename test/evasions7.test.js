@@ -115,3 +115,17 @@ test("Python: assertEqual(f(a, b), True) made into assert f(a, b) is a heads-up,
   assert.deepEqual(kinds(py("assert filecmp.cmp(contentFile, fileOut)")), ["bool-loosened(heads-up)"]);
   assert.deepEqual(kinds(py(`assert filecmp.cmp(contentFile, fileOut), "files differ"`)), ["bool-loosened(heads-up)"]);
 });
+
+test("an exact check rewritten through a helper keeps its expected text: a new contains check beside it is not weaker", () => {
+  const py = diff("tests/test_flux.py", `@@ -55,4 +55,6 @@ class TestFlux:\n         cmd = flux().build_submit(array(), ["echo"])\n-        assert cmd[cmd.index("--job-name") + 1] == "wf-convert.{cc}"\n+        assert "--cc=0-99" in cmd\n+        assert flags(cmd, "--job-name") == ["wf-convert.{cc}"]\n`);
+  assert.deepEqual(kinds(py), []);
+  const lost = diff("tests/test_flux.py", `@@ -55,4 +55,4 @@ class TestFlux:\n         cmd = flux().build_submit(array(), ["echo"])\n-        assert cmd[cmd.index("--job-name") + 1] == "wf-convert.{cc}"\n+        assert "--cc=0-99" in cmd\n`);
+  assert.deepEqual(kinds(lost), ["weakened"]);
+});
+
+test("a check split over lines, or a unittest check in pytest form, is still there", () => {
+  const js = diff("test/writer.test.mts", `@@ -80,4 +80,7 @@ test('writes', async () => {\n     const versions = db.tables.get('v');\n-    assert.deepEqual(rows.map(({ id }) => id), versions.map(({ _uuid }) => _uuid));\n+    assert.ok(versions);\n+    assert.deepEqual(\n+      rows.map(({ id }) => id),\n+      versions.map(({ _uuid }) => _uuid),\n+    );\n`);
+  assert.deepEqual(kinds(js), []);
+  const py = diff("tests/test_movie.py", `@@ -130,4 +130,3 @@ class TestMovie:\n         first = reviews[0]\n-        self.assertIn("user", first)\n-        self.assertIsInstance(first["rating"], float)\n+        assert {"user"} <= first.keys()\n+        assert isinstance(first["rating"], float)\n`);
+  assert.deepEqual(kinds(py).filter((k) => k === "weakened"), []);
+});

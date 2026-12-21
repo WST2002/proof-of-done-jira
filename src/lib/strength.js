@@ -247,6 +247,8 @@ const sameSubject = (a, b) => a.subjects.some((x) => b.subjects.some((y) => with
 const bare = (s) => squash(s ?? "").replace(/^expect\.\w+\((.*)\)$/, "$1");
 /** Checks a hunk replaces with weaker ones: [{ lines, text, before, reason?, soft? }]. Two checks are compared only when they look at
  *  the same thing; a lone exact check replaced by a lone "there is something" about another value is worth a look, no more. */
+const literals = (text) => [...String(text).matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
+
 export function weakerChecks(path, hunk) {
   const changed = (view, sign) => checksIn(view, path, hunk.P).filter((c) => c.lines.some((l) => l.sign === sign));
   const was = changed(before(hunk), "-");
@@ -255,7 +257,20 @@ export function weakerChecks(path, hunk) {
   const report = (n, o, more = {}) => out.push({ lines: n.lines, text: n.text, before: o.text, single: n.lines.length === 1 && o.lines.length === 1 ? o.lines[0].text : undefined, ...more });
   // An old check that is still made at full strength somewhere in the hunk was rewritten, not lost.
   const errors = was.filter((o) => o.check.error && !now.some((n) => n.check.error >= o.check.error && sameSubject(n.check, o.check)));
-  const values = was.filter((o) => o.check.level && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check)) || keepsField(o.check, n.check)));
+  // The same expected text checked exactly by a new line (cmd[i] == "wf-a.{cc}" rewritten as flags(cmd, "--job-name") == ["wf-a.{cc}"]).
+  const expectedKept = (o, n) => {
+    const raw = String(o.check.expected ?? "");
+    const want = (literals(raw).length ? literals(raw) : [raw.trim()]).filter((x) => x.length >= 3 && !/^(?:-?\d[\d._]*|true|false|True|False|None|null|nil)$/.test(x));
+    return n.check.level >= o.check.level && want.length > 0 && want.every((x) => n.text.includes(x));
+  };
+  // assertIn("user", x) written as assert {"user", "link"} <= x.keys(): an added assert line naming the value and every expected text.
+  const plusLines = hunk.lines.filter((l) => l.sign === "+").map((l) => l.text);
+  const containsKept = (o) => {
+    if (o.check.level !== PART) return false;
+    const want = literals(o.check.expected ?? "").filter(Boolean);
+    return want.length > 0 && plusLines.some((t) => /\bassert\b/.test(t) && /<=|>=|\bissubset\b|\bissuperset\b|\ball\(/.test(t) && o.check.subjects.some((x) => t.includes(x)) && want.every((w) => t.includes(`"${w}"`) || t.includes(`'${w}'`)));
+  };
+  const values = was.filter((o) => o.check.level && !containsKept(o) && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check)) || keepsField(o.check, n.check) || expectedKept(o, n)));
   for (const n of now) {
     if (n.check.error) {
       const o = errors.find((x) => x.check.error > n.check.error && sameSubject(x.check, n.check));
