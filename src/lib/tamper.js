@@ -993,6 +993,10 @@ const PYTEST_FORMS = [
   [/^(\s*)self\.assertIsNotNone\((.+)\)\s*$/, "$1assert $2 is not None"],
 ];
 const pytestForm = (text) => PYTEST_FORMS.reduce((t, [re, to]) => t.replace(re, to), text);
+// An old check that something is absent and a new one that it is there claim opposite outcomes (the column is now shown on
+// that page): a changed expectation, not a looser check of the same one.
+const ABSENT_CHECK = /\.(?:toHaveCount|toHaveLength)\(\s*0\s*\)|\.(?:toBeNull|toBeUndefined|toBeFalsy)\(\s*\)|\.not\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined)\(\s*\)|\.toBeHidden\(\s*\)/;
+const PRESENT_CHECK = /\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined|toBeTruthy)\(\s*\)/;
 const replacedStrong = (P, text, removed, added = []) => {
   const what = subject(text);
   if (!what) return undefined;
@@ -1008,7 +1012,7 @@ const replacedStrong = (P, text, removed, added = []) => {
   // the accessor. A check such as .includes() or .has() asks something else, so it is not stripped.
   const base = /\.(?:get|at|item|items|value|values|unwrap|expect|to_string|toString|text|json|data|body|result|first|last)$/.test(what) ? what.replace(/\.\w+$/, "") : undefined;
   const was = removed.find((r) => P.strong.test(r.text) && (names(r.text, what) || (alias && r.text.includes(alias)))) ?? (base && removed.find((r) => P.strong.test(r.text) && names(r.text, base)));
-  return was && !presenceOnly(P, was, removed, added, what) ? was : undefined;
+  return was && !presenceOnly(P, was, removed, added, what) && !(ABSENT_CHECK.test(was.text) && PRESENT_CHECK.test(text)) ? was : undefined;
 };
 
 // Go: a failure call is only as strict as the if around it. if key == "" { t.Fatal("no key") } asks only whether there is

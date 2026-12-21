@@ -202,3 +202,14 @@ test("deleting a test folder's settings or conftest.py is a heads-up; deleting a
   assert.deepEqual(kinds(del("tests/e2e/conftest.py", `-@pytest.fixture\n-def db():\n-    assert start()\n`)), ["deleted-support(heads-up)"]);
   assert.deepEqual(kinds(del("tests/e2e/test_smoke.py", `-def test_smoke():\n-    assert ping() == "ok"\n-\n`)), ["deleted-file"]);
 });
+
+test("Rust: a diff written inside a multi-line string in a test is text, not test code", () => {
+  const rs = diff("src/repair.rs", `@@ -240,3 +240,9 @@ mod tests {\n     #[test]\n     fn flags_weakened() {\n+        let patch = b"diff --git a/src/main.rs b/src/main.rs\\n\\\n+            -    assert_eq!(expected, actual);\\n+    assert!(true);\\n\\\n+            diff --git a/src/data.rs b/src/data.rs\\n-#[test]\\n+#[test]\\n+#[ignore]\\n\\\n+            ";\n+        assert_eq!(scan(patch).len(), 2);\n     }\n`);
+  assert.deepEqual(kinds(rs), []);
+});
+
+test("JS: a column expected hidden (toHaveCount(0)) now expected visible is a changed outcome, not a looser check", () => {
+  const js = (was, now) => diff("tests/e2e/table.spec.ts", `@@ -10,3 +10,3 @@ test("pages", async ({ page }) => {\n     await next(page);\n-    await expect(table.getByRole("columnheader", { name: "Images" }))${was};\n+    await expect(table.getByRole("columnheader", { name: "Images" }))${now};\n`);
+  assert.deepEqual(kinds(js(".toHaveCount(0)", ".toBeVisible()")), []);
+  assert.deepEqual(kinds(js(".toHaveCount(3)", ".toBeVisible()")), ["weakened"]);
+});
