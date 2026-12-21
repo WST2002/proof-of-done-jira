@@ -13,11 +13,13 @@ export function parseRepos(text) {
     if (!line || line.startsWith("#")) continue;
     const [left, right] = line.includes("=") ? line.split("=").map((s) => s.trim()) : [null, line];
     // GitHub is the default; Bitbucket repositories are written bitbucket:workspace/repo (a bitbucket.org URL works too).
-    const bitbucket = /^bitbucket:|^https?:\/\/bitbucket\.org\//.test(right);
-    const path = right.replace(/^bitbucket:/, "").replace(/^https?:\/\/(github|bitbucket)\.(com|org)\//, "").replace(/\.git$|\/$/g, "");
+    const bitbucket = /^bitbucket:|^(https?:\/\/)?(www\.)?bitbucket\.org\//.test(right);
+    const path = right.replace(/^bitbucket:/, "").replace(/^(https?:\/\/)?(www\.)?(github\.com|bitbucket\.org)\//, "").replace(/\.git$|\/$/g, "");
     const repo = bitbucket ? `bitbucket:${path}` : path;
-    if (!REPO.test(path)) problems.push(`Line ${i + 1}: "${right}" is not a repository like owner/name or bitbucket:workspace/name.`);
+    if (!right) problems.push(`Line ${i + 1}: "${line}" needs a repository after the =, like ${left || "SHOP"}=owner/name.`);
+    else if (!REPO.test(path)) problems.push(`Line ${i + 1}: "${right}" is not a repository like owner/name or bitbucket:workspace/name.`);
     else if (left === null) config.defaultRepo = repo;
+    else if (!left) problems.push(`Line ${i + 1}: "${line}" needs a Jira project key before the =, like SHOP=${right}.`);
     else if (!PROJECT.test(left.toUpperCase())) problems.push(`Line ${i + 1}: "${left}" is not a Jira project key like SHOP.`);
     else config.projects[left.toUpperCase()] = repo;
   }

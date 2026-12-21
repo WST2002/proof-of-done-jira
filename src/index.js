@@ -377,18 +377,18 @@ resolver.define("saveSettings", admin(async ({ payload }) => {
   else if (payload.token?.trim()) await kvs.setSecret(TOKEN, payload.token.trim());
   if (payload.clearBitbucketToken) await kvs.deleteSecret(BB_TOKEN);
   else if (payload.bitbucketToken?.trim()) await kvs.setSecret(BB_TOKEN, payload.bitbucketToken.trim());
-  return { ok: true, problems: [], notes: await settingsNotes(config), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
+  return { ok: true, problems: [], notes: await settingsNotes(config, [...warn.projects, ...review.projects]), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
 }));
 
 // Saved, but worth a look: project keys this site does not have, and GitHub repositories the checks cannot read.
-async function settingsNotes(config) {
+async function settingsNotes(config, otherKeys = []) {
   try {
-    const keys = Object.keys(config.projects);
+    const keys = [...new Set([...Object.keys(config.projects), ...otherKeys])];
     const known = keys.length ? new Set((await listProjects()).map((p) => p.key)) : new Set();
     const repos = [...new Set([config.defaultRepo, ...Object.values(config.projects)].filter((r) => r && !r.startsWith("bitbucket:")))].slice(0, 10);
     const missing = await unreadableRepos({ fetch: api.fetch, tokens: [await kvs.getSecret(TOKEN), process.env.GITHUB_TOKEN], repos });
     return [
-      ...keys.filter((k) => !known.has(k)).map((k) => `There is no project ${k} on this site. Check the key, or remove the line.`),
+      ...keys.filter((k) => !known.has(k)).map((k) => `There is no project ${k} on this site. Check the key.`),
       ...missing.map((r) => `GitHub repository ${r} was not found or is not readable. Check the spelling, and add a read-only token above if it is private.`),
     ];
   } catch {

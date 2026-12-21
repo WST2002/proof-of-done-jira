@@ -28,3 +28,18 @@ test("a network failure while checking a new token never blocks saving the setti
   const offline = async () => { throw new Error("fetch failed"); };
   assert.equal(await githubTokenWorks({ fetch: offline, token: "ghp_x" }), true);
 });
+
+test("a repository line with an empty side says what is missing, quoting the line", async () => {
+  const { parseRepos } = await import("../src/lib/config.js");
+  const { problems } = parseRepos("DEMO=\n=WST2002/proof-of-done-demo");
+  assert.match(problems[0], /^Line 1: "DEMO=" needs a repository after the =, like DEMO=owner\/name\.$/);
+  assert.match(problems[1], /^Line 2: "=WST2002\/proof-of-done-demo" needs a Jira project key before the =, like SHOP=WST2002\/proof-of-done-demo\.$/);
+});
+
+test("a repository written as a web address without https, or with www and a trailing slash, is understood", async () => {
+  const { parseRepos } = await import("../src/lib/config.js");
+  const { config, problems } = parseRepos("PLAT=github.com/WST2002/proof-of-done-demo/\nSHOP=https://www.bitbucket.org/acme/shop.git");
+  assert.deepEqual(problems, []);
+  assert.equal(config.projects.PLAT, "WST2002/proof-of-done-demo");
+  assert.equal(config.projects.SHOP, "bitbucket:acme/shop");
+});

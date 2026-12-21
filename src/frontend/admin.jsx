@@ -410,7 +410,7 @@ function Admin() {
       </Inline>
       {problems.length ? (
         <SectionMessage appearance="error" title="Not saved">
-          {problems.map((p, i) => <Text key={i}>{p}</Text>)}
+          <Text>{problems.length === 1 ? "Fix the field marked in red above, then press Save again." : `Fix the ${problems.length} problems marked in red above, then press Save again.`}</Text>
         </SectionMessage>
       ) : unsaved && !busy ? (
         <Text>You have changes that are not saved yet.</Text>
