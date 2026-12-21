@@ -350,7 +350,7 @@ function Admin() {
         <Label labelFor="repos">Repositories</Label>
         <TextArea id="repos" minimumRows={4} defaultValue={repos} onChange={(e) => setRepos(e.target.value)} placeholder={"e.g. acme/shop\ne.g. PAY=acme/payments"} />
         <HelperMessage>One repository per line: owner/name for GitHub, bitbucket:workspace/name for Bitbucket Cloud. A plain line is used for every project. To give one Jira project its own repository, write KEY=repository, for example PAY=acme/payments.</HelperMessage>
-        {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only") && !p.startsWith("Review required")).map((p, i) => (
+        {problems.filter((p) => !p.startsWith("The label") && !p.startsWith("Warn only") && !p.startsWith("Review required") && !p.startsWith("GitHub rejected")).map((p, i) => (
           <ErrorMessage key={i}>{p}</ErrorMessage>
         ))}
       </Stack>
@@ -386,6 +386,9 @@ function Admin() {
         <Label labelFor="token">GitHub token (optional)</Label>
         <Textfield id="token" key={`token-${tokenRound}`} type="password" onChange={(e) => setToken(e.target.value)} placeholder={hasToken ? "A token is saved. Type a new one to replace it." : "Paste a read-only token"} />
         <HelperMessage>Needed for private repositories, and recommended for public ones: without one, checks use the app's built-in read-only token for public repositories, shared by every site (GitHub allows only 60 requests an hour with no token at all). A fine-grained token with read-only access to the repositories is enough. It is stored encrypted and never shown again.</HelperMessage>
+        {problems.filter((p) => p.startsWith("GitHub rejected")).map((p, i) => (
+          <ErrorMessage key={i}>{p}</ErrorMessage>
+        ))}
         <GithubAccess refresh={saved} />
       </Stack>
 
