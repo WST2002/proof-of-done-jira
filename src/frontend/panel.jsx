@@ -22,7 +22,7 @@ const RESTORE_ADVICE = "If the restored test now fails, decide which is right. I
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
   if (result.failed || (!result.done && result.repo && !result.problems?.length)) return { appearance: "warning", title: "Could not check, so Done stays blocked", body: result.message };
-  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: "Done is allowed because a Jira admin set this project to warn only. Fix the points below, or press Check again after a fix. An admin can switch on blocking in Proof of Done settings." };
+  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: `Done is allowed because a Jira admin set this project to warn only. ${result.problems?.length || !result.message ? "Fix the points below, or press Check again after a fix." : `${result.message} Fix this, then press Check again.`} An admin can switch on blocking in Proof of Done settings.` };
   if (result.overridden) return { appearance: "warning", title: "Let through by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
   if (result.skipped) return { appearance: "success", title: result.inDone ? "Done: no code needed" : "No code needed", body: result.message };
   if (result.done && result.inDone) return { appearance: "success", title: "Done, and the check passes", body: "Every linked pull request is merged, its checks passed and its tests were kept honest." };

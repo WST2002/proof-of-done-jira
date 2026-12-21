@@ -153,10 +153,33 @@ export async function githubAccess({ fetch, tokens }) {
     const res = await fetch(`${API}/rate_limit`, { headers });
     return res.ok ? (await res.json()).resources.core : null;
   };
+  const rejected = [];
   for (const [source, token] of tokens.filter(([, t]) => t)) {
     const c = await core({ ...base, Authorization: `Bearer ${token}` });
-    if (c) return { source, limit: c.limit, remaining: c.remaining };
+    if (c) return { source, limit: c.limit, remaining: c.remaining, rejected };
+    rejected.push(source);
   }
   const c = await core(base);
-  return { source: "none", limit: c?.limit ?? 60, remaining: c?.remaining ?? null };
+  return { source: "none", limit: c?.limit ?? 60, remaining: c?.remaining ?? null, rejected };
+}
+
+/** Whether GitHub accepts a token: false only on a clear 401, so a network hiccup never blocks a save. */
+export async function githubTokenWorks({ fetch, token }) {
+  const res = await fetch(`${API}/rate_limit`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", Authorization: `Bearer ${token}` } });
+  return res.status !== 401;
+}
+
+/** GitHub repositories the given tokens cannot read (404 or 403), checked with the first token that works. */
+export async function unreadableRepos({ fetch, tokens, repos }) {
+  const base = { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", "X-GitHub-Api-Version": "2022-11-28" };
+  const missing = [];
+  for (const repo of repos) {
+    let ok = false;
+    for (const token of [...tokens.filter(Boolean), null]) {
+      const res = await fetch(`${API}/repos/${repo}`, { headers: token ? { ...base, Authorization: `Bearer ${token}` } : base });
+      if (res.ok || res.status >= 500 || res.status === 429) { ok = true; break; }
+    }
+    if (!ok) missing.push(repo);
+  }
+  return missing;
 }

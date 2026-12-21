@@ -2,7 +2,7 @@
 import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import resolverModule from "@forge/resolver";
-import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } from "./lib/github.js";
+import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess, githubTokenWorks, unreadableRepos } from "./lib/github.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
 import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
@@ -349,14 +349,33 @@ resolver.define("saveSettings", admin(async ({ payload }) => {
   problems.push(...warn.problems);
   const review = parseReviewProjects(payload.reviewProjects);
   problems.push(...review.problems);
+  if (!payload.clearToken && payload.token?.trim() && !(await githubTokenWorks({ fetch: api.fetch, token: payload.token.trim() }))) {
+    problems.push("GitHub rejected this token: it may be mistyped, expired or revoked. Paste a new read-only token.");
+  }
   if (problems.length) return { ok: false, problems };
   await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim(), warnProjects: warn.projects, reviewProjects: review.projects });
   if (payload.clearToken) await kvs.deleteSecret(TOKEN);
   else if (payload.token?.trim()) await kvs.setSecret(TOKEN, payload.token.trim());
   if (payload.clearBitbucketToken) await kvs.deleteSecret(BB_TOKEN);
   else if (payload.bitbucketToken?.trim()) await kvs.setSecret(BB_TOKEN, payload.bitbucketToken.trim());
-  return { ok: true, problems: [], hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
+  return { ok: true, problems: [], notes: await settingsNotes(config), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
 }));
+
+// Saved, but worth a look: project keys this site does not have, and GitHub repositories the checks cannot read.
+async function settingsNotes(config) {
+  try {
+    const keys = Object.keys(config.projects);
+    const known = keys.length ? new Set((await listProjects()).map((p) => p.key)) : new Set();
+    const repos = [...new Set([config.defaultRepo, ...Object.values(config.projects)].filter((r) => r && !r.startsWith("bitbucket:")))].slice(0, 10);
+    const missing = await unreadableRepos({ fetch: api.fetch, tokens: [await kvs.getSecret(TOKEN), process.env.GITHUB_TOKEN], repos });
+    return [
+      ...keys.filter((k) => !known.has(k)).map((k) => `There is no project ${k} on this site. Check the key, or remove the line.`),
+      ...missing.map((r) => `GitHub repository ${r} was not found or is not readable. Check the spelling, and add a read-only token above if it is private.`),
+    ];
+  } catch {
+    return [];
+  }
+}
 
 // --- guided setup: preview, then apply, the validator and condition on a project's transitions into Done ---------
 const jira = (path, init) => jiraAs("asApp", path, init);

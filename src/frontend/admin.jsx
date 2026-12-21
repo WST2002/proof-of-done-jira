@@ -196,6 +196,11 @@ function GithubAccess({ refresh }) {
   // Holds the line while it loads, so the Save button below does not move under the pointer.
   if (a === null) return <HelperMessage>Checking GitHub access…</HelperMessage>;
   if (!a) return null;
+  if (a.rejected?.includes("your saved token")) return (
+    <SectionMessage appearance="warning" title="GitHub rejected your saved token">
+      <Text>{`It may be expired or revoked. Checks use ${a.source === "none" ? `no token for now, limited to ${a.limit} requests an hour` : a.source} until you paste a new read-only token above.`}</Text>
+    </SectionMessage>
+  );
   return a.source === "none" ? (
     <SectionMessage appearance="warning" title="GitHub: no working token">
       <Text>{`Checks read GitHub without a token, limited to ${a.limit} requests an hour. Add a read-only token above so checks keep working on busy days.`}</Text>
@@ -291,6 +296,7 @@ function Admin() {
   const [hasBbToken, setHasBbToken] = useState(false);
   const [problems, setProblems] = useState([]);
   const [saved, setSaved] = useState(false);
+  const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
   const [stored, setStored] = useState("");
   const now = JSON.stringify([repos, skipLabel, warnProjects, reviewProjects]);
@@ -317,6 +323,7 @@ function Admin() {
       setProblems(r.problems);
       if (r.ok) {
         setSaved(true);
+        setNotes(r.notes ?? []);
         setStored(now);
         setToken("");
         setBbToken("");
@@ -404,6 +411,10 @@ function Admin() {
         </SectionMessage>
       ) : unsaved && !busy ? (
         <Text>You have changes that are not saved yet.</Text>
+      ) : saved && notes.length ? (
+        <SectionMessage appearance="warning" title="Saved, but please check">
+          {notes.map((n, i) => <Text key={i}>{n}</Text>)}
+        </SectionMessage>
       ) : saved ? (
         <SectionMessage appearance="success" title="Saved">
           <Text>The next check uses these settings. To check a project, turn it on in Step 2 below.</Text>

@@ -85,3 +85,10 @@ githubTest("approvers are read from GitHub's real reviews: the reviewer counts, 
   assert.ok(approvers.includes("javache"), JSON.stringify(reviews.map((r) => [r.user?.login, r.state])));
   assert.ok(!approvers.includes("rubennorte"));
 });
+
+githubTest("settings: a made-up token is rejected, and a misspelled repository is reported", async () => {
+  const { githubTokenWorks, unreadableRepos } = await import("../src/lib/github.js");
+  assert.equal(await githubTokenWorks({ fetch, token: "ghp_invalidtoken123" }), false);
+  const missing = await unreadableRepos({ fetch, tokens: [process.env.GITHUB_TOKEN], repos: ["WST2002/proof-of-done-demo", "WST2002/proof-of-done-dem"] });
+  assert.deepEqual(missing, ["WST2002/proof-of-done-dem"]);
+});
