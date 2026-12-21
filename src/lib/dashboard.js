@@ -77,7 +77,7 @@ export function byProject(issues, configured = () => false) {
   return [...groups.entries()]
     .map(([project, list]) => {
       const c = summarize(list, { configured: configured(project) }).counts;
-      return { project, ...c, overrideRate: percent(c.overridden, c.blocked + c.overridden + c.warned) };
+      return { project, ...c, overrideRate: percent(c.overridden, c.blocked + c.overridden) };
     })
     .filter((p) => p.checked)
     .sort((a, b) => b.checked - a.checked || a.project.localeCompare(b.project));
