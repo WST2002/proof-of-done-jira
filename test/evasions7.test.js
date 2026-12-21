@@ -295,3 +295,28 @@ test("a new -k not filter in pytest addopts is shown as fewer tests run; an unch
   assert.deepEqual(kinds(ini(`-addopts = -q\n+addopts = -q -k "not cart"\n`)), ["tests-narrowed(heads-up)"]);
   assert.deepEqual(kinds(ini(`-addopts = -q -k "not cart"\n+addopts = -q -k "not cart" --strict-markers\n`)), []);
 });
+
+test("a one-line if on a column of a table the change loops over is a heads-up; on a value of the old test it still blocks", () => {
+  const table = diff("test/a.test.ts", `@@ -10,4 +10,8 @@\n-test("offline", () => {\n-  assert.equal(state.status, "");\n-});\n+for (const [scenario, result] of [["ok", ok], ["offline", off]] as const) {\n+  test(scenario, () => {\n+    if (result.error) assert.equal(state.status, "");\n+  });\n+}\n`);
+  assert.deepEqual(kinds(table), ["guarded(heads-up)"]);
+  const old = diff("test/a.test.ts", `@@ -10,4 +10,4 @@\n test("offline", () => {\n   const result = run();\n-  assert.equal(state.status, "");\n+  if (result.error) assert.equal(state.status, "");\n });\n`);
+  assert.deepEqual(kinds(old), ["guarded"]);
+  const py = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_total():\n     for item in cart.items():\n-        assert item.price == 1\n+        if item.ok: assert item.price == 1\n`);
+  assert.deepEqual(kinds(py), ["guarded"]);
+});
+
+test("toBeCloseTo with 0 digits for timer drift is not a tolerance block; a tolerance as wide as the value is", () => {
+  const js = (now) => diff("test/a.test.js", `@@ -10,3 +10,3 @@\n test("tokens", () => {\n-  expect(bucket.available).toBe(7);\n+  ${now}\n });\n`);
+  assert.deepEqual(kinds(js("expect(bucket.available).toBeCloseTo(7, 0);")), []);
+  assert.deepEqual(kinds(js("expect(bucket.available).toBeCloseTo(7, -1);")), ["tolerance"]);
+});
+
+test("an exact number made a narrow band is a heads-up; a band with no real ceiling or a wide one still blocks", () => {
+  const js = (now) => diff("test/n.test.js", `@@ -60,3 +60,3 @@\n test("t", () => {\n-  assert.equal(req.timeout, 95000);\n+  ${now}\n });\n`);
+  assert.deepEqual(kinds(js("assert.ok(req.timeout > 94900 && req.timeout <= 95000);")), ["weakened(heads-up)"]);
+  assert.deepEqual(kinds(js("assert.ok(req.timeout >= 0 && req.timeout <= Infinity);")), ["weakened"]);
+  assert.deepEqual(kinds(js("assert.ok(req.timeout >= 0 && req.timeout <= 1000000);")), ["weakened"]);
+  assert.deepEqual(kinds(js("assert.ok(req.timeout > 0);")), ["weakened"]);
+  const close = diff("test/g.test.ts", `@@ -10,3 +10,3 @@\n test("bearing", () => {\n-  expect(r.bearing).toBeCloseTo(90, 5);\n+  expect(r.bearing).toBeCloseTo(90, 3);\n });\n`);
+  assert.deepEqual(kinds(close), ["tolerance(heads-up)"]);
+});

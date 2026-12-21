@@ -158,6 +158,9 @@ function paramGuard(lines, i, moved, file) {
   for (const m of added.matchAll(/\bdef\s+\w+\s*\(([^)]*)\)/g)) for (const p of m[1].matchAll(/(?:^|,)\s*\*{0,2}([A-Za-z_]\w*)/g)) params.add(p[1]);
   for (const m of added.matchAll(/\(\s*\{?([^()]*?)\}?\s*\)\s*(?::\s*[^=]+)?=>/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
   for (const m of added.matchAll(/\$([A-Za-z_]\w*)\s*:\s*\w+/g)) params.add(m[1]);
+  // A table looped over in a new for: for (const [name, input, want] of [...]), for name, want in CASES:, for _, tc := range tests.
+  for (const m of added.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+[[{]([^\]}]*)[\]}]\s+of\b/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
+  for (const m of added.matchAll(/\bfor\s*\(?\s*([\w\s,()]+?)\s+in\s+[A-Z_][A-Z0-9_]*\b|\bfor\s+(?:\w+\s*,\s*)?(\w+)\s*:=\s*range\s+\w*(?:[Tt]ests|[Cc]ases|[Tt]able)\w*/g)) for (const p of (m[1] ?? m[2]).matchAll(/[A-Za-z_]\w*/g)) params.add(p[0]);
   // let expected = $encoding.map(...): a name made from a parameter is the parameter's row too.
   for (const m of added.matchAll(/\b(?:let|const|var)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*([^;\n]*)/g)) if (/\$[A-Za-z_]/.test(m[2]) || [...params].some((p) => new RegExp(`\\b${p}\\b`).test(m[2]))) params.add(m[1]);
   // @pytest.mark.parametrize("kind, expected", ...) added anywhere in the file names the column too.
@@ -178,7 +181,8 @@ function wrappedChecks(file, hunk, removedGuards = new Set()) {
     if (l.sign !== "+") return;
     const code = withoutStrings(l.text);
     const one = oneLineGuard(l, hunk, P);
-    if (one) return void out.push(one);
+    // if (row.error) check(...) on a column of a table the change loops over: each row picks its branch.
+    if (one) return void out.push(!CI_ENV.test(l.text) && paramGuard(lines, i, removed, file) ? { ...one, soft: true } : one);
     const isTry = OPEN_TRY.test(code);
     if (!isTry && !OPEN_IF.test(code)) return;
     if (!isTry && removedGuards.has(squash(l.text))) return;
@@ -990,6 +994,21 @@ function countRemoved(file, hunk) {
   return [{ line: callback.line, text: callback.text, before: gone[0].text }];
 }
 
+// x > 94900 && x <= 95000, a <= x <= b: an exact value made a band with a floor and a ceiling, the usual cure for a timing
+// flake. Shown to look at, not blocked.
+// A ceiling of Infinity, or two number bounds far apart, is no band at all.
+const ENDLESS = /Infinity|MAX_(?:SAFE_INTEGER|VALUE)|maxsize|float\(["']inf|math\.inf|\.inf\b|MaxInt|MaxFloat|\b1e\d{2,}/i;
+function bounded(code, what, was) {
+  const s = squash(code);
+  const name = what && escape(squash(what).replace(/^(?:await|not)/, ""));
+  if (!name || ENDLESS.test(code)) return false;
+  const low = new RegExp(`${name}>=?|<=?${name}(?![\\w.(])`), high = new RegExp(`${name}<=?|>=?${name}(?![\\w.(])`);
+  if (!low.test(s) || !high.test(s)) return false;
+  const nums = [...s.matchAll(new RegExp(`(?:${name}[<>]=?|[<>]=?${name})(-?\\d[\\d_.]*)(?![\\w.])|(-?\\d[\\d_.]*)[<>]=?${name}`, "g"))].map((m) => Number((m[1] ?? m[2]).replace(/_/g, "")));
+  const expected = Number(/(?<![\w.])(-?\d[\d_.]*)(?![\w.])/.exec(was ?? "")?.[1]?.replace(/_/g, ""));
+  return nums.length < 2 || !Number.isFinite(expected) || Math.abs(Math.max(...nums) - Math.min(...nums)) <= Math.max(Math.abs(expected) / 10, 1);
+}
+
 // Added lines joined into whole statements: a call split over lines (assert.deepEqual(\n a,\n b,\n)) reads as one.
 // A statement left open is closed after a few lines, so a stray bracket never joins the rest of the file.
 const STATEMENT_LINES = 12;
@@ -1752,8 +1771,8 @@ export function findTampering(diff, ignore = () => false) {
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
         else if (test && looserCall(text, removed)) add("weakened", looserCall(text, removed).text);
         else if (test && matcherField(text, removed)) add("weakened", matcherField(text, removed).text);
-        else if (test && (P.weak.test(code) || (P.lang === "js" && CY_WEAK.test(text))) && replacedStrong(P, text, removed, added)) add("weakened", replacedStrong(P, text, removed, added).text);
-        else if (test && P.compare.test(code) && P.equality.test(withoutStrings(replacedStrong(P, text, removed, added)?.text ?? ""))) add("weakened", replacedStrong(P, text, removed, added).text);
+        else if (test && (P.weak.test(code) || (P.lang === "js" && CY_WEAK.test(text))) && replacedStrong(P, text, removed, added)) add("weakened", replacedStrong(P, text, removed, added).text, bounded(code, subject(text), replacedStrong(P, text, removed, added).text) ? { soft: true } : {});
+        else if (test && P.compare.test(code) && P.equality.test(withoutStrings(replacedStrong(P, text, removed, added)?.text ?? ""))) add("weakened", replacedStrong(P, text, removed, added).text, bounded(code, subject(text), replacedStrong(P, text, removed, added).text) ? { soft: true } : {});
         else if (test && helpers.has(/^\s*(?:await\s+)?(\w+)\(/.exec(text)?.[1])) {
           const arg = callArgs(text, /^\s*(?:await\s+)?\w+\(/)?.args[0];
           const was = arg && removed.find((r) => strong(r.text) && r.text.includes(arg));
@@ -1764,10 +1783,12 @@ export function findTampering(diff, ignore = () => false) {
         } else if (test && tolerance(text)) {
           const now = tolerance(text);
           const was = removed.find((r) => tolerance(r.text)?.key === now.key && now.tol >= WIDER * tolerance(r.text).tol);
-          // An exact check of a number turned into a near one: rounding room is fine, room of a twentieth of the value or more is not.
+          // An exact check of a number turned into a near one: room for rounding or timer drift (toBeCloseTo(7, 0)) is fine; room
+          // as wide as the value itself accepts nearly anything.
           const v = num(String(now.value ?? "").trim());
-          const exact = !was && v !== undefined && now.tol >= Math.max(Math.abs(v) / 20, 0.05) && removed.find((r) => strong(r.text) && !tolerance(r.text) && new RegExp(`(?<![\\w.])${escape(String(now.value).trim())}(?![\\w])`).test(r.text));
-          if (was || exact) add("tolerance", (was || exact).text);
+          const exact = !was && v !== undefined && now.tol > Math.max(Math.abs(v), 1) && removed.find((r) => strong(r.text) && !tolerance(r.text) && new RegExp(`(?<![\\w.])${escape(String(now.value).trim())}(?![\\w])`).test(r.text));
+          // Still within a thousandth of the value (toBeCloseTo(90, 5) made toBeCloseTo(90, 3)): shown, not blocked.
+          if (was || exact) add("tolerance", (was || exact).text, v !== undefined && v !== 0 && now.tol <= Math.abs(v) / 1000 ? { soft: true } : {});
         }
         // Off exactly where CI runs: a skip, or a JUnit assumption, under a check for the CI environment.
         else if (test && P.skipCall.test(code) && underCiCheck(hunk, line)) add("skipped", undefined, { reason: "skipped-in-ci" });
