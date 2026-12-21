@@ -7,7 +7,7 @@ import { hollowCheck } from "./hollow.js";
 import { fewerInlineCases, tableRows } from "./rows.js";
 import { weakerChecks } from "./strength.js";
 import { stubbedSubjects } from "./stubbed.js";
-import { ANNOTATION, after, before, testChanges } from "./tests.js";
+import { ANNOTATION, after, before, testChanges, testNameNear } from "./tests.js";
 import { langOf, patternsFor } from "./patterns.js";
 import { HASH_COMMENTS, blockAfter, callArgs, depthOf, escape, indentOf, isComment, ownerOf, quotedLines, short, squash, strings, topArgs, withoutStrings } from "./text.js";
 
@@ -885,19 +885,6 @@ function diffPath(text, side) {
   return t.replace(/\t.*$/, "").replace(new RegExp(`^${side}/`), "");
 }
 
-// The test a line belongs to: a test opened just below it (a decorator, @Disabled) or the one it sits in. Undefined at file level.
-const TEST_NAME = /\b(?:def|func|fn|function)\s+(\w+)|\b(?:it|test|It|Specify|Entry|specify|scenario)(?:\.\w+)*\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/;
-function testNameNear(view, i, P) {
-  const nameOf = (k) => {
-    const m = TEST_NAME.exec(view[k].text);
-    return m ? m.slice(1).find((x) => x !== undefined) : strings(view[k + 1]?.text ?? "")[0];
-  };
-  if (i < 0) return undefined;
-  if (P.test.test(view[i].text)) return nameOf(i);
-  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text)) return nameOf(k);
-  for (let k = i - 1; k >= Math.max(0, i - 60); k--) if (P.test.test(view[k].text) && indentOf(view[k].text) < indentOf(view[i].text)) return nameOf(k);
-  return undefined;
-}
 
 // A line that skips, or marks as expected to fail, the test it sits in.
 const SKIP_WORD = /\b(?:skip\w*|SkipTest|xfail|failing|fails|Disabled|Ignore|ignore|todo)\b/i;
@@ -974,7 +961,7 @@ function subject(text) {
   const more = /\bXCTAssert\w*\(\s*(?:try\s+)?(.+?)\s*[,)]/.exec(text) ?? /\bexpect\(\s*(.+?)\s*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<)/.exec(text) ?? /^\s*(.+?)\s*(?:\.should\w*\s*\(|\s+should\w*\s)/.exec(text);
   if (more) return more[1].trim();
   // Python assert len(x) > 0 / assert isinstance(x, T): what it looks at is x.
-  const len = /\bassert\s+(?:len|isinstance)\(\s*([\w.]+)/.exec(text);
+  const len = /\bassert\s+(?:len|isinstance)\(\s*([\w.]+)/.exec(text) ?? /^\s*refute\s+is_nil\(\s*([\w.]+)/.exec(text);
   if (len) return len[1];
   // assert.ok(x) / assertTrue(x) / assertNotNull(x) / Python assert x: the first name the assertion looks at.
   const call = /\b(?:assert|self\.assert|assert)\w*(?:\.ok)?\(\s*(?:await\s+)?(\$?[\w.]+)/.exec(text) ?? /\bassert\s+(?:not\s+)?(?:await\s+)?\(?\s*([\w.]+)/.exec(text);

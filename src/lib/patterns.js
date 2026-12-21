@@ -124,6 +124,8 @@ const TABLES = {
     rb: [/\.(?:not_to|to_not)\s+be_(?:nil|empty|blank)\b|\.to\s+be_(?:truthy|present|a|an|kind_of|instance_of)\b/],
     swift: [/\bXCTAssert(?:NotNil\(|True\((?![^)]*(?:==|!=|<|>)))/],
     dart: [/\bexpect\([^;]*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<[^>]*>\(\s*\))\s*\)/],
+    // Elixir: assert value only asks for something truthy; refute is_nil(x) for something not nil.
+    ex: [/^\s*assert\s+(?![^#]*(?:==|!=|=~|<|>|\s=\s|\bin\b|\bmatch\?))[^#\s][^#]*$|^\s*refute\s+(?:is_nil\(|\w[\w.]*\s*==\s*nil\b)/],
   },
   // A check that pins down a value: what must not be lost.
   strong: {

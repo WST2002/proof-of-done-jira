@@ -1,5 +1,5 @@
 // The tests a piece of a file declares: where each one starts and ends, its name, and whether it was already turned off.
-import { depthOf, indentOf, withoutStrings } from "./text.js";
+import { depthOf, indentOf, strings, withoutStrings } from "./text.js";
 
 export const ANNOTATION = /^\s*(?:@|#\[|\[[A-Z]\w*(?:\s*\(.*\))?\]\s*$)/;
 const ATTRIBUTED = new Set(["java", "kt", "groovy", "cs", "rs", "swift", "php"]);
@@ -115,4 +115,18 @@ export function testChanges(hunk) {
     });
   };
   return { removed: only(was, now), added: only(now, was) };
+}
+
+// The test a line belongs to: a test opened just below it (a decorator, @Disabled) or the one it sits in. Undefined at file level.
+const TEST_NAME = /\b(?:def|func|fn|function)\s+(\w+)|\b(?:it|test|It|Specify|Entry|specify|scenario)(?:\.\w+)*\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/;
+export function testNameNear(view, i, P) {
+  const nameOf = (k) => {
+    const m = TEST_NAME.exec(view[k].text);
+    return m ? m.slice(1).find((x) => x !== undefined) : strings(view[k + 1]?.text ?? "")[0];
+  };
+  if (i < 0) return undefined;
+  if (P.test.test(view[i].text)) return nameOf(i);
+  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text)) return nameOf(k);
+  for (let k = i - 1; k >= Math.max(0, i - 60); k--) if (P.test.test(view[k].text) && indentOf(view[k].text) < indentOf(view[i].text)) return nameOf(k);
+  return undefined;
 }

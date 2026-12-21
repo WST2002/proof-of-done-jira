@@ -1,7 +1,7 @@
 // One notion of how much a check proves, across languages, so "weaker than before" means the same thing everywhere.
 // EXACT: the value is this one. PART: it contains this. RANGE: it is above or below this. EXISTS: there is some value, or one of this type.
 // Checks on errors have their own scale: the exact message, the exact error, or any error at all.
-import { after, before } from "./tests.js";
+import { after, before, testNameNear } from "./tests.js";
 import { callArgs, depthOf, escape, indentOf, isComment, squash, strings, topArgs } from "./text.js";
 
 const EXACT = 4;
@@ -250,6 +250,12 @@ const bare = (s) => squash(s ?? "").replace(/^expect\.\w+\((.*)\)$/, "$1");
  *  the same thing; a lone exact check replaced by a lone "there is something" about another value is worth a look, no more. */
 const literals = (text) => [...String(text).matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
 
+// A count of items where the old line named the items: toEqual([a, b]) written as toHaveLength(2) lets any two items pass.
+const SIZE_ONLY = /\.(?:toHaveLength|hasSize|have\.length|shouldHaveSize)\(|\bHaveLen\(|\b(?:assert|require)\.Len\(|\bhasLength\(|\bassertCount\(|\.(?:length|size|Length|Count)\b\)?\s*\)?\.?\s*(?:toBe|toEqual|isEqualTo)\(|\blen\([^)]*\)\s*==|\.(?:len|size|count|length)\(\s*\)\s*[,)]|\bAssert\.(?:AreEqual|Equal)\(\s*\d+\s*,\s*[\w.]+\.(?:Count|Length)\b/;
+const ITEMS = /^\s*(?:\[\s*[^\]\s]|\{\s*[^}\s]|vec!\[\s*[^\]\s]|\[\][\w.*]+\{\s*[^}\s]|(?:listOf|arrayOf|setOf|mapOf|List\.of|Set\.of|Map\.of|Arrays\.asList)\(\s*[^)\s])/;
+const NAMES_ITEMS = /\.(?:containsExactly\w*|containsOnly|contain_exactly|match_array)\(\s*[^)\s]|\b(?:ConsistOf|HaveExactElements|ElementsMatch)\(\s*[^)\s]|\bcontain_exactly\s*\(?\s*\S/;
+const onlySize = (o, n) => SIZE_ONLY.test(n.text) && !SIZE_ONLY.test(o.text) && ([String(o.check.expected ?? ""), ...o.check.subjects].some((x) => ITEMS.test(x)) || NAMES_ITEMS.test(o.text));
+
 export function weakerChecks(path, hunk) {
   const changed = (view, sign) => checksIn(view, path, hunk.P).filter((c) => c.lines.some((l) => l.sign === sign));
   const was = changed(before(hunk), "-");
@@ -273,7 +279,7 @@ export function weakerChecks(path, hunk) {
     const want = literals(o.check.expected ?? "").filter(Boolean);
     return want.length > 0 && plusLines.some((t) => /\bassert\b/.test(t) && /<=|>=|\bissubset\b|\bissuperset\b|\ball\(/.test(t) && o.check.subjects.some((x) => t.includes(x)) && want.every((w) => t.includes(`"${w}"`) || t.includes(`'${w}'`)));
   };
-  const values = was.filter((o) => o.check.level && !containsKept(o) && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check)) || keepsField(o.check, n.check) || expectedKept(o, n)));
+  const values = was.filter((o) => o.check.level && !containsKept(o) && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check) && !onlySize(o, n)) || keepsField(o.check, n.check) || expectedKept(o, n)));
   for (const n of now) {
     if (n.check.error) {
       const o = errors.find((x) => x.check.error > n.check.error && sameSubject(x.check, n.check));
@@ -282,7 +288,11 @@ export function weakerChecks(path, hunk) {
     }
     // "Nothing" that became a value is another result, not a looser check of the same one.
     const o = values.find((x) => sameSubject(x.check, n.check) && !(n.check.level === PART && /^(?:["'`]{2}|\[\]|\{\}|null|undefined|None|0)$/.test(squash(x.check.expected))) && !(n.check.truthy && /^(?:False|false|None|null|nil|0)$/.test(squash(x.check.expected))) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
-    if (o) {
+    // In the same test it is a looser check; in a test written anew it is shown, not blocked.
+    const sized = !o && values.find((x) => sameSubject(x.check, n.check) && onlySize(x, n));
+    const nameAt = (view, line) => testNameNear(view, view.indexOf(line), hunk.P);
+    if (sized) report(n, sized, { reason: "partial", ...(nameAt(before(hunk), sized.lines[0]) === nameAt(after(hunk), n.lines[0]) ? {} : { soft: true }) });
+    else if (o) {
       // Two or more partial checks on one value may add up to the old one; the same value only asked to be contained allows extras.
       const parts = now.filter((x) => x.check.level === PART && sameSubject(x.check, o.check)).length;
       const same = bare(n.check.expected) !== "" && bare(n.check.expected) === bare(o.check.expected);

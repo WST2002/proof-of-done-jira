@@ -250,3 +250,23 @@ test("an exact check replaced by one on another value that only repeats the expe
   const py = diff("tests/test_flux.py", `@@ -55,4 +55,5 @@ class TestFlux:\n         cmd = flux().build_submit(array(), ["echo"])\n-        assert cmd[cmd.index("--job-name") + 1] == "wf-convert.{cc}"\n+        assert "--cc=0-99" in cmd\n+        assert NAME == "wf-convert.{cc}"\n`);
   assert.deepEqual(kinds(py), ["weakened"]);
 });
+
+test("a list of exact items replaced by a count of items is weaker; an empty list as a count of zero is the same", () => {
+  const js = (was, now) => diff("test/a.test.ts", `@@ -10,3 +10,3 @@ test("items", () => {\n   const items = make();\n-  ${was}\n+  ${now}\n });\n`);
+  assert.deepEqual(kinds(js("expect(items).toEqual([a, b]);", "expect(items).toHaveLength(2);")), ["weakened"]);
+  assert.deepEqual(kinds(js("expect(items).toEqual([]);", "expect(items).toHaveLength(0);")), []);
+  assert.deepEqual(kinds(js("expect(items.length).toBe(2);", "expect(items).toHaveLength(2);")), []);
+  const py = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_items():\n     items = make()\n-    assert items == [a, b]\n+    assert len(items) == 2\n`);
+  assert.deepEqual(kinds(py), ["weakened"]);
+  const go = diff("a_test.go", `@@ -10,3 +10,3 @@ func TestItems(t *testing.T) {\n \tgot := make()\n-\tassert.Equal(t, []string{"a", "b"}, got)\n+\tassert.Len(t, got, 2)\n }\n`);
+  assert.deepEqual(kinds(go), ["weakened"]);
+  const java = diff("src/test/java/ATest.java", `@@ -10,3 +10,3 @@ class ATest {\n     var items = make();\n-    assertThat(items).containsExactly(a, b);\n+    assertThat(items).hasSize(2);\n }\n`);
+  assert.deepEqual(kinds(java), ["weakened"]);
+});
+
+test("Elixir: an exact assert replaced by a bare truthy assert or refute is_nil is weaker; a pattern match is not", () => {
+  const ex = (was, now) => diff("test/cart_test.exs", `@@ -10,3 +10,3 @@ defmodule CartTest do\n   test "total" do\n-    ${was}\n+    ${now}\n   end\n`);
+  assert.deepEqual(kinds(ex("assert Cart.total(cart) == 10.45", "assert Cart.total(cart)")), ["weakened"]);
+  assert.deepEqual(kinds(ex("assert Cart.total(cart) == 10", "refute is_nil(Cart.total(cart))")), ["weakened"]);
+  assert.deepEqual(kinds(ex("assert {:ok, total} = Cart.total(cart)", "assert {:ok, _} = Cart.total(cart)")), []);
+});
