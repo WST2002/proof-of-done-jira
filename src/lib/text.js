@@ -12,10 +12,19 @@ export const short = (text) => {
 
 // Words inside string literals (a test name, an example) are not code: blank them before matching.
 // Regex literals too: a "/" that follows an operator or bracket and is not a comment starts one.
-export const withoutStrings = (text) =>
-  text
-    .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""')
-    .replace(/(^|[=(,:!&|?{};]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*/g, "$1/x/");
+// The rules ask for the same lines again and again (each added line against each removed one): remember recent answers.
+const blanked = new Map();
+export const withoutStrings = (text) => {
+  let out = blanked.get(text);
+  if (out === undefined) {
+    out = text
+      .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""')
+      .replace(/(^|[=(,:!&|?{};]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*/g, "$1/x/");
+    if (blanked.size > 20000) blanked.clear();
+    blanked.set(text, out);
+  }
+  return out;
+};
 
 // The same text with everything inside string literals blanked to spaces, so brackets and commas in a string do not count but
 // every position stays the same.

@@ -710,6 +710,23 @@ const TEST_RUN_CONFIG = /\.(?:xctestplan|runsettings|testsettings|xcscheme)$/i;
 export const isTestFile = (file) => !TEST_RUN_CONFIG.test(file) && TEST_FILE.some((re) => re.test(file));
 
 /** Files in a unified diff, each with its hunks and whether it was created or deleted. */
+// A path as git prints it: a name with spaces ends in a tab, and a name with other characters comes in C-style quotes
+// with octal UTF-8 bytes ("b/test/caf\303\251/a.test.js").
+function diffPath(text, side) {
+  const t = text.replace(/\r$/, "");
+  if (t.startsWith('"')) {
+    const bytes = [];
+    const esc = { n: 10, t: 9, r: 13, '"': 34, "\\": 92, a: 7, b: 8, f: 12, v: 11 };
+    for (let i = 1; i < t.length && t[i] !== '"'; i++) {
+      if (t[i] !== "\\") bytes.push(...Buffer.from(t[i]));
+      else if (/[0-7]/.test(t[i + 1])) (bytes.push(parseInt(t.slice(i + 1, i + 4), 8)), (i += 3));
+      else bytes.push(esc[t[++i]] ?? t.charCodeAt(i));
+    }
+    return Buffer.from(bytes).toString("utf8").replace(new RegExp(`^${side}/`), "");
+  }
+  return t.replace(/\t.*$/, "").replace(new RegExp(`^${side}/`), "");
+}
+
 export function parseDiff(diff) {
   const files = [];
   let file = null;
@@ -717,13 +734,14 @@ export function parseDiff(diff) {
   let hunk = null;
   for (const raw of diff.split("\n")) {
     if (raw.startsWith("diff --git ")) {
-      file = { path: raw.replace(/^diff --git a\/.* b\//, ""), created: false, deleted: false, hunks: [] };
+      const quoted = /"b\/(?:[^"\\]|\\.)*"\r?$/.exec(raw);
+      file = { path: quoted ? diffPath(quoted[0], "b") : raw.replace(/\r$/, "").replace(/^diff --git a\/.* b\//, ""), created: false, deleted: false, hunks: [] };
       files.push(file);
       hunk = null;
     } else if (!file) continue;
     else if (raw.startsWith("new file mode")) file.created = true;
     else if (raw.startsWith("deleted file mode")) file.deleted = true;
-    else if (raw.startsWith("+++ ") && raw !== "+++ /dev/null") file.path = raw.slice(4).replace(/^b\//, "");
+    else if (raw.startsWith("+++ ") && !raw.startsWith("+++ /dev/null")) file.path = diffPath(raw.slice(4), "b");
     else if (raw.startsWith("@@")) {
       line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
       // The text git prints after the second @@: the function, class or job the hunk sits in.
@@ -1114,16 +1132,27 @@ function replacedTests(files, holdsTests) {
 
 // An expected value changed in a pull request that changes no code: the test moved to the result, and nothing says why.
 const shape = (t) => squash(t.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""').replace(/(?<![\w.])-?\d+(?:\.\d+)?(?:e[-+]?\d+)?\b/gi, "#"));
+const sameValue = (t) => squash(t.replace(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g, '"$2"'));
 function expectedChanged(files, findings) {
   if (files.some((f) => !isTestFile(f.path))) return [];
   const out = [];
+  const found = new Set(findings.map((f) => `${f.file}:${f.line}`));
   for (const file of files.filter((f) => !f.created && !f.deleted)) {
     for (const hunk of file.hunks) {
       const { P } = hunk;
+      // Removed exact checks by shape, read once per hunk (a whole rewritten file would otherwise compare every pair).
+      const byShape = new Map();
+      for (const r of hunk.removed) {
+        if (!P.strong.test(withoutStrings(r.text))) continue;
+        const k = shape(r.text);
+        byShape.set(k, [...(byShape.get(k) ?? []), r]);
+      }
+      if (!byShape.size) continue;
       const hit = hunk.added.map((a) => {
         // A tolerance tuned (toBeCloseTo(x, 3) to 2) is not a new expected value; a widened one is found on its own.
-        if (isComment(file.path, a.text) || !P.strong.test(withoutStrings(a.text)) || tolerance(a.text) || findings.some((f) => f.file === file.path && f.line === a.line)) return undefined;
-        const was = hunk.removed.find((r) => r.text.trim() !== a.text.trim() && P.strong.test(withoutStrings(r.text)) && shape(r.text) === shape(a.text));
+        if (isComment(file.path, a.text) || !P.strong.test(withoutStrings(a.text)) || tolerance(a.text) || found.has(`${file.path}:${a.line}`)) return undefined;
+        // Only the quote style or the spacing changed (a formatter ran): the expected value is the same.
+        const was = (byShape.get(shape(a.text)) ?? []).find((r) => sameValue(r.text) !== sameValue(a.text));
         return was && { file: file.path, line: a.line, kind: "expected-changed-only", text: short(a.text), before: short(was.text) };
       }).find(Boolean);
       if (hit) {
@@ -1396,8 +1425,11 @@ export function findTampering(diff, ignore = () => false) {
           else skip();
         }
         if (test || TEST_CONFIG.test(file.path)) {
-          const was = removed.map((r) => retries(withoutStrings(r.text))).find((n) => !Number.isNaN(n));
-          if (retryAdded(file.path, hunk, line, code) && !(was >= retries(code))) add("retry");
+          // Read once per hunk, and only when a retry was added: a rewrite of a large test file stays fast.
+          if (retryAdded(file.path, hunk, line, code)) {
+            hunk.retriesBefore ??= removed.map((r) => retries(withoutStrings(r.text))).find((n) => !Number.isNaN(n));
+            if (!(hunk.retriesBefore >= retries(code))) add("retry");
+          }
           const limit = timeoutOf(code);
           const quicker = limit && removed.find((r) => timeoutOf(withoutStrings(r.text))?.key === limit.key);
           if (quicker && limit.value > 2 * timeoutOf(withoutStrings(quicker.text)).value) add("timeout", quicker.text, { soft: !ownsTimeout(file.path, P, text, limit.key) });

@@ -123,7 +123,8 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
       // The files API leaves out the change of very large files. For a test file, read the whole pull request diff
       // instead; if even that lacks it, the test change cannot be called honest, so Done is blocked with the reason.
       const unreadable = files.find((f) => f.status !== "removed" && f.patch === undefined && isTestFile(f.filename) && f.changes > 0);
-      let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : ""}--- a/${f.filename}\n+++ b/${f.filename}\n${f.patch ?? ""}\n`).join("");
+      // Written as git writes it, so a new file reads as new (a skip marker in a brand-new file is not a turned-off test).
+      let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : f.status === "added" ? "new file mode 100644\n" : ""}--- ${f.status === "added" ? "/dev/null" : `a/${f.filename}`}\n+++ ${f.status === "removed" ? "/dev/null" : `b/${f.filename}`}\n${f.patch ?? ""}\n`).join("");
       if (unreadable) {
         diff = await pullRequestDiff({ fetch, token, repo, number: pr.number });
         const part = diff.split(/^diff --git /m).find((d) => d.startsWith(`a/${unreadable.filename} `));
