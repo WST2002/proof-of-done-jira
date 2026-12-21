@@ -102,7 +102,13 @@ export async function validate({ issue }) {
 // When a work item moves to Done, leave the evidence behind "done" as a comment, so it stays with the work item.
 export async function onIssueUpdated(event) {
   const key = event?.issue?.key;
-  const moved = (event?.changelog?.items ?? []).find((i) => i.field === "status");
+  const items = event?.changelog?.items ?? [];
+  const moved = items.find((i) => i.field === "status");
+  // A label change can be the "no code needed" label: check again so a hidden Done comes back without a click.
+  if (key && !moved && items.some((i) => i.field === "labels")) {
+    await check(key);
+    return;
+  }
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
