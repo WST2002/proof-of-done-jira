@@ -79,14 +79,21 @@ async function checksOf(get, repo, sha) {
   return [...latest.values(), ...statuses];
 }
 
-// An approval given before a test file changed did not see that change: it no longer counts. An approval of an
-// older commit still counts when nothing after it touched a test.
-async function freshReviews(get, repo, head, reviews) {
+// An approval given before a test file of this pull request changed did not see that change: it no longer counts. An
+// approval of an older commit still counts when nothing after it touched a test. Test files that came in only by merging the
+// main branch into this one (GitHub's Update branch) are not this pull request's change. A commit that is gone (a force
+// push) cannot be compared, so its approval no longer counts; any other read failure is reported, never taken for a stale review.
+async function freshReviews(get, repo, head, reviews, prFiles) {
+  const ours = new Set(prFiles ?? []);
   const changedTests = new Map();
   const stale = async (from) => {
     if (!changedTests.has(from)) {
-      const diff = await get(`/repos/${repo}/compare/${from}...${head}`).catch(() => null);
-      changedTests.set(from, !diff || (diff.files ?? []).some((f) => isTestFile(f.filename)) || (diff.files ?? []).length >= 300);
+      const diff = await get(`/repos/${repo}/compare/${from}...${head}`).catch((e) => {
+        if (/not found or not readable/.test(e.message)) return null;
+        throw e;
+      });
+      const files = diff?.files ?? [];
+      changedTests.set(from, !diff || files.some((f) => isTestFile(f.filename) && (!ours.size || ours.has(f.filename))) || files.length >= 300);
     }
     return changedTests.get(from);
   };
@@ -109,13 +116,17 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
   const known = new Map(recent.filter((p) => mentions(p.title, key) || mentions(p.head?.ref, key)).map((p) => [p.number, p]));
   const numbers = [...new Set([...known.keys(), ...(found.items ?? []).filter((i) => mentions(i.title, key)).map((i) => i.number)])];
   // Never check only some of the linked work: past the limit, Done is blocked with the reason.
-  if (numbers.length > MAX_PRS) throw new Error(`${numbers.length} pull requests mention ${key}; Proof of Done reads up to ${MAX_PRS}. Split the work item, or rename old pull requests that no longer belong to it.`);
+  // Pull requests closed without merging are abandoned work, as Bitbucket's declined ones are: they are not checked, so
+  // they do not count against the limit either. When every one is closed so, the work is still not merged: they are kept.
+  const abandoned = (p) => p.state === "closed" && !p.merged_at;
+  const live = numbers.filter((n) => !known.has(n) || !abandoned(known.get(n)));
+  const onlyAbandoned = live.length === 0;
+  if (live.length > MAX_PRS) throw new Error(`${live.length} pull requests mention ${key}; Proof of Done reads up to ${MAX_PRS}. Split the work item, or rename old pull requests that no longer belong to it.`);
   const prs = [];
   for (const number of numbers) {
     const pr = known.get(number) ?? (await get(`/repos/${repo}/pulls/${number}`));
     if (!mentions(pr.title, key) && !mentions(pr.head?.ref, key)) continue;
-    // A pull request closed without merging is abandoned work, as Bitbucket's declined ones are: it is not checked.
-    if (pr.state === "closed" && !pr.merged_at) continue;
+    if (abandoned(pr) && !onlyAbandoned) continue;
     const merged = Boolean(pr.merged_at);
     const details = await cachedDetails(cache, cacheKey("github", repo, pr.number, pr.head?.sha), merged, async () => {
       const files = await pages(get, `/repos/${repo}/pulls/${pr.number}/files`);
@@ -123,7 +134,7 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
       // The files API leaves out the change of very large files. For a test file, read the whole pull request diff
       // instead; if even that lacks it, the test change cannot be called honest, so Done is blocked with the reason.
       const unreadable = files.find((f) => f.status !== "removed" && f.patch === undefined && isTestFile(f.filename) && f.changes > 0);
-      // Written as git writes it, so a new file reads as new (a skip marker in a brand-new file is not a turned-off test).
+      // Written as git writes it, so a new or deleted file reads as one (a deleted test file, a module-wide skip in a new file).
       let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : f.status === "added" ? "new file mode 100644\n" : ""}--- ${f.status === "added" ? "/dev/null" : `a/${f.filename}`}\n+++ ${f.status === "removed" ? "/dev/null" : `b/${f.filename}`}\n${f.patch ?? ""}\n`).join("");
       if (unreadable) {
         diff = await pullRequestDiff({ fetch, token, repo, number: pr.number });
@@ -137,7 +148,7 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
         ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
       };
     }, async () => (await checksOf(get, repo, pr.head.sha)).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })));
-    const reviews = await freshReviews(get, repo, pr.head?.sha, await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1));
+    const reviews = await freshReviews(get, repo, pr.head?.sha, await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1), details.files);
     prs.push({
       number: pr.number,
       url: pr.html_url,

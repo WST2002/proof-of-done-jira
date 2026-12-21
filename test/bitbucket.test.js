@@ -48,4 +48,7 @@ test("only the head commit's builds count, each at its latest state (a rerun tha
   assert.deepEqual(latestStatuses(s, "bbb222ffff").map((x) => `${x.key}=${x.state}`), ["build=SUCCESSFUL", "lint=SUCCESSFUL"]);
   // Statuses that name no commit are all kept, at their latest state.
   assert.deepEqual(latestStatuses([{ key: "ci", state: "FAILED", updated_on: "1" }, { key: "ci", state: "SUCCESSFUL", updated_on: "2" }], "x").map((x) => x.state), ["SUCCESSFUL"]);
+  // A green build of an older commit says nothing about a head that has not been built yet; the commit may be named by link only.
+  assert.deepEqual(latestStatuses([{ key: "build", state: "SUCCESSFUL", commit: { hash: "0a0a111" } }], "beef222"), []);
+  assert.deepEqual(latestStatuses([{ key: "build", state: "SUCCESSFUL", links: { commit: { href: "https://api.bitbucket.org/2.0/repositories/w/r/commit/0a0a111" } } }], "beef222"), []);
 });

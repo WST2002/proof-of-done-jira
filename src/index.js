@@ -99,7 +99,8 @@ export async function validate({ issue }) {
   const v = await check(issue.key);
   // Marks this move as checked, so the Done trigger leaves its receipt only for moves the validator let through
   // (a panel check followed by a move through a transition without the check gets no comment).
-  if (v.done) await kvs.set(validatedKey(issue.key), { at: v.checkedAt }, { ttl: { value: 10, unit: "MINUTES" } });
+  // A storage hiccup costs only the receipt comment, never a good move.
+  if (v.done) await kvs.set(validatedKey(issue.key), { at: v.checkedAt }, { ttl: { value: 10, unit: "MINUTES" } }).catch((e) => console.error(`Could not mark ${issue.key} as checked: ${e.message}`));
   return { result: v.done, errorMessage: flagText(v, issue.key) };
 }
 
@@ -129,8 +130,10 @@ export async function onIssueUpdated(event) {
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
   // Only a move the Done check let through gets a comment: a project with the check off, or a transition without it, gets none.
-  if (!(await kvs.get(validatedKey(key)))) return;
-  if (!(await claimMove(kvs, key))) return;
+  const validated = await kvs.get(validatedKey(key));
+  if (!validated) return;
+  // One claim per checked move: the same event delivered twice posts once, a second real move a minute later still posts.
+  if (!(await claimMove(kvs, `${key}:${validated.at ?? ""}`))) return;
   await kvs.delete(validatedKey(key));
   const v = await check(key);
   const action = afterDone(v);
@@ -343,6 +346,7 @@ resolver.define("timeline", async ({ payload, context }) => {
   }
 });
 
+const OVERVIEW_PROJECTS = 30;
 resolver.define("overview", admin(async () => {
   try {
     // Same counting as each project's dashboard (its 100 most recently updated work items), so the two pages show the
@@ -350,9 +354,12 @@ resolver.define("overview", admin(async () => {
     // so a busy site does not leave a project short.
     const { config } = await settings();
     const recent = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
-    const keys = [...new Set([...recent.filter((i) => i.record).map((i) => i.key.split("-")[0]), ...Object.keys(config.projects ?? {})])].slice(0, 30);
-    const perProject = await Promise.all(keys.map((k) => recentIssues("asApp", `project = "${k}" ORDER BY updated DESC`).catch(() => [])));
-    return { ok: true, projects: byProject(perProject.flat(), (project) => Boolean(repoFor(config, `${project}-1`))) };
+    // Projects set up in the settings first, so a site with many projects never leaves out one it configured.
+    const all = [...new Set([...Object.keys(config.projects ?? {}), ...recent.filter((i) => i.record).map((i) => i.key.split("-")[0])])];
+    const keys = all.slice(0, OVERVIEW_PROJECTS);
+    const unread = [];
+    const perProject = await Promise.all(keys.map((k) => recentIssues("asApp", `project = "${k}" ORDER BY updated DESC`).catch(() => (unread.push(k), []))));
+    return { ok: true, projects: byProject(perProject.flat(), (project) => Boolean(repoFor(config, `${project}-1`))), unread, more: all.length - keys.length };
   } catch (e) {
     return { ok: false, message: e.message };
   }

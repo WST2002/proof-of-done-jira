@@ -5,7 +5,12 @@
 export function ownRule(rules, type, key, environmentAri) {
   const env = String(environmentAri ?? "").split("/").slice(-2).join("/");
   const matches = (rules ?? []).filter((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
-  return (env.includes("/") && matches.find((r) => r.id.includes(`/${env}/static/`))) || matches[0];
+  if (!env.includes("/")) return matches[0];
+  const own = matches.find((r) => r.id.includes(`/${env}/static/`));
+  // Rules of this app named by environment, none of them ours: another environment's check is never taken. Rules named some
+  // other way are matched by their key alone.
+  const app = env.split("/")[0];
+  return own ?? (matches.some((r) => r.id.includes(`/${app}/`)) ? undefined : matches[0]);
 }
 
 const isOurs = (rule) => (r) => r.ruleKey === rule.ruleKey && r.parameters?.key === rule.id;

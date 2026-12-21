@@ -181,9 +181,11 @@ function Overview() {
             {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of all blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}${p.noCode ? ` · ${p.noCode} no code` : ""}`}
           </Text>
         ))
-      ) : (
+      ) : o.unread?.length ? null : (
         <Text>No work item was checked yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
       )}
+      {o.unread?.length ? <Text>{`Not counted this time (Jira did not answer): ${o.unread.join(", ")}. Their dashboards still show their checks.`}</Text> : null}
+      {o.more > 0 ? <Text>{`${o.more} more ${o.more === 1 ? "project" : "projects"} with checks: see each project's Proof of Done dashboard.`}</Text> : null}
       <HelperMessage>Every block, catch and override of a project: open the project, then its Proof of Done dashboard tab (under More if the tabs are full).</HelperMessage>
     </Stack>
   );

@@ -123,7 +123,11 @@ test("picks this environment's own rule when Jira lists several environments of 
   const rules = [rule("prod", "v"), rule("dev", "v"), rule("prod", "c"), rule("dev", "c")];
   assert.equal(ownRule(rules, "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev").id, rules[1].id);
   assert.equal(ownRule(rules, "Condition", "proof-of-done-condition", "ari:cloud:ecosystem::environment/app1/prod").id, rules[2].id);
-  assert.equal(ownRule([rules[0]], "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev").id, rules[0].id);
+  // Only another environment's rule listed: none is taken, so a workflow never gets that environment's check.
+  assert.equal(ownRule([rules[0]], "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev"), undefined);
+  // Rule ids that name no environment are matched by their key alone.
+  const plain = { ruleType: "Validator", id: "ari:cloud:ecosystem::extension/other-format/static/proof-of-done-validator" };
+  assert.equal(ownRule([plain], "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev").id, plain.id);
   assert.equal(ownRule(rules, "Validator", "proof-of-done-validator", undefined).id, rules[0].id);
   assert.equal(ownRule([], "Validator", "proof-of-done-validator", "x"), undefined);
 });

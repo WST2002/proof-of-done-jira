@@ -48,10 +48,12 @@ async function all(get, url, max = 3) {
 
 // The statuses of a pull request can cover older commits too: only the head commit's count (when they name a commit),
 // and a build reported again (a rerun) counts once, at its latest state.
+// A build of an older commit says nothing about the head: with none on the head yet, no CI ran for it.
+const commitOf = (s) => s.commit?.hash ?? /\/commit\/([0-9a-f]+)/i.exec(s.links?.commit?.href ?? "")?.[1];
 export function latestStatuses(statuses, head) {
-  const onHead = statuses.filter((s) => !s.commit?.hash || !head || head.startsWith(s.commit.hash) || s.commit.hash.startsWith(head));
+  const onHead = statuses.filter((s) => !commitOf(s) || !head || head.startsWith(commitOf(s)) || commitOf(s).startsWith(head));
   const latest = new Map();
-  for (const s of onHead.length ? onHead : statuses) {
+  for (const s of onHead) {
     const id = s.key || s.name;
     const seen = latest.get(id);
     if (!seen || (s.updated_on ?? s.created_on ?? "") > (seen.updated_on ?? seen.created_on ?? "")) latest.set(id, s);
