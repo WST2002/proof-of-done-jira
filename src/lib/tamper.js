@@ -822,6 +822,16 @@ function narrowedConfig(path, hunk) {
   const before = includeLists(hunk.lines.filter((l) => l.sign !== "+"));
   const after = includeLists(hunk.lines.filter((l) => l.sign !== "-"));
   const out = [];
+  // pytest addopts given a new -k "not ...": every run, CI included, now leaves the tests with that word out. A marker
+  // (-m "not slow") is how teams split suites.
+  if (/(^|\/)(pytest\.ini|setup\.cfg|tox\.ini|pyproject\.toml)$/.test(path))
+    for (const a of hunk.lines.filter((l) => l.sign === "+")) {
+      const filter = /(?:^|\s|["'])-k\s*(?:=\s*)?["']?\s*not\s+[\w]/.exec(a.text);
+      if (!filter || !/\baddopts\b/.test(a.text + (hunk.lines.find((l) => /\baddopts\b/.test(l.text))?.text ?? ""))) continue;
+      const was = hunk.lines.find((l) => l.sign === "-" && /\baddopts\b|^\s+-/.test(l.text));
+      if (was && was.text.includes(filter[0].trim())) continue;
+      out.push({ line: a.line, text: a.text, ...(was ? { before: was.text } : {}) });
+    }
   for (const [key, now] of after) {
     if (!keys.includes(key)) continue;
     const was = before.get(key);

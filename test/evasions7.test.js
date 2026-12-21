@@ -289,3 +289,9 @@ test("the new check-count finding has a description, a reason and a next step", 
   const f = { kind: "count-removed", file: "test/a.test.js", line: 3, text: "x", before: "expect.assertions(1);" };
   assert.ok(w.says(f) && w.why(f) && w.did(f) && w.step(f));
 });
+
+test("a new -k not filter in pytest addopts is shown as fewer tests run; an unchanged one is not", () => {
+  const ini = (body) => diff("pytest.ini", `@@ -1,2 +1,2 @@\n [pytest]\n${body}`);
+  assert.deepEqual(kinds(ini(`-addopts = -q\n+addopts = -q -k "not cart"\n`)), ["tests-narrowed(heads-up)"]);
+  assert.deepEqual(kinds(ini(`-addopts = -q -k "not cart"\n+addopts = -q -k "not cart" --strict-markers\n`)), []);
+});
