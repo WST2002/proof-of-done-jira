@@ -14,10 +14,10 @@ import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
-import { afterDone, checkRanForMove } from "./lib/trigger.js";
+import { afterDone, checkRanForMove, claimMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
-import { fixTask, pickIssueType } from "./lib/fixtask.js";
+import { fixTask, pickIssueType, fixTaskNote } from "./lib/fixtask.js";
 import { parseRepos, formatRepos, repoFor, skipReason, checkSkipLabel, DEFAULT_SKIP_LABEL, issueKeyOf, hostOf, adminOnly, jiraAdminRefusal } from "./lib/config.js";
 
 const CONFIG = "config";
@@ -125,6 +125,7 @@ export async function onIssueUpdated(event) {
   if (!toDone) return;
   const last = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
   if (!checkRanForMove(last.ok ? (await last.json()).value : null)) return;
+  if (!(await claimMove(kvs, key))) return;
   const v = await check(key);
   const action = afterDone(v);
   if (!action) return;
@@ -255,7 +256,7 @@ resolver.define("fixTask", async ({ context }) => {
   const last = prev.ok ? (await prev.json()).value : null;
   if (last?.shas === shas && last.key) {
     const still = await api.asUser().requestJira(route`/rest/api/3/issue/${last.key}?fields=summary`, { headers: { Accept: "application/json" } });
-    if (still.ok) return { ok: true, key: last.key, existing: true };
+    if (still.ok) return { ok: true, key: last.key, existing: true, note: fixTaskNote({ existing: true, subtask: last.subtask }) };
   }
   try {
     const me = await jiraAs("asUser", route`/rest/api/3/issue/${key}?fields=issuetype,project`);
@@ -268,8 +269,8 @@ resolver.define("fixTask", async ({ context }) => {
     const created = await jiraAs("asUser", route`/rest/api/3/issue`, { method: "POST", body: JSON.stringify({ fields }) });
     // A Task (not a sub-task) is linked as blocking the work item, so both show the connection.
     if (!type.subtask) await jiraAs("asUser", route`/rest/api/3/issueLink`, { method: "POST", body: JSON.stringify({ type: { name: "Blocks" }, inwardIssue: { key }, outwardIssue: { key: created.key } }) }).catch(() => {});
-    await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: created.key, shas }) });
-    return { ok: true, key: created.key, subtask: type.subtask };
+    await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: created.key, shas, subtask: Boolean(type.subtask) }) });
+    return { ok: true, key: created.key, subtask: type.subtask, note: fixTaskNote({ subtask: Boolean(type.subtask) }) };
   } catch (e) {
     return { ok: false, message: `The task was not created: ${e.message}` };
   }

@@ -58,3 +58,10 @@ export function pickIssueType(types, { parentIsSubtask = false } = {}) {
   const task = standard.find((t) => /^task$/i.test(t.name)) ?? standard[0];
   return task ? { id: task.id, name: task.name, subtask: false } : null;
 }
+
+/** The line under "fix task created": where the task shows on the work item, which depends on how it was made. */
+export function fixTaskNote({ existing, subtask }) {
+  const where = subtask === true ? "Subtasks" : subtask === false ? "Linked work items" : "";
+  if (existing) return where ? `It is listed under ${where}, with the evidence and the steps to close it.` : "Open it from the link for the evidence and the steps to close it.";
+  return `It has the evidence and the steps to close it. Reload the page to see it under ${where || "Subtasks or Linked work items"}.`;
+}

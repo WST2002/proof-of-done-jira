@@ -4,6 +4,7 @@ import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, Heading, HelperM
 import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
+import { orderProjects } from "../lib/picker.js";
 
 // What to do right after setup, so the first check is one step away.
 function TryIt({ project }) {
@@ -54,6 +55,7 @@ function Setup({ refresh }) {
   // What Apply is doing, kept apart from `off`: the re-read after Apply resets `off` while the label is still shown.
   const [applying, setApplying] = useState("");
   const [turnedOff, setTurnedOff] = useState("");
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
@@ -95,7 +97,7 @@ function Setup({ refresh }) {
     if (off && !failed) setTurnedOff(name);
   };
 
-  const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
+  const options = orderProjects(projects ?? [], typed).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
   const plans = preview?.plans ?? [];
   const changing = plans.filter((p) => p.lines.length);
   const company = preview?.ok && !preview.teamManaged;
@@ -105,7 +107,7 @@ function Setup({ refresh }) {
       <Heading size="small">Step 2: Turn it on for a project</Heading>
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
-      <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
+      <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} onInputChange={(text) => setTyped(text ?? "")} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
       {busy ? <Loading label={applying || "Reading the workflow"} /> : null}
       {turnedOff ? <SectionMessage appearance="information" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}

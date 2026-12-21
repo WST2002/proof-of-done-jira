@@ -76,7 +76,7 @@ function Evidence({ items, url }) {
                   <Strong>Restore this check:</Strong>{" "}
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
-                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} />
+                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
                 <Text>{RESTORE_ADVICE}</Text>
               </Stack>
             ) : null}
@@ -191,7 +191,7 @@ function FixTask() {
           <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
           <Link href={`/browse/${state.key}`}>{state.key}</Link>
         </Inline>
-        <Text>It has the evidence and the steps to close it. Reload the page to see it under Subtasks.</Text>
+        <Text>{state.note}</Text>
       </Stack>
     );
   }
@@ -243,7 +243,7 @@ function Panel() {
     <Stack space="space.150">
       <SectionMessage appearance={head.appearance} title={head.title}>
         {head.body ? <Text>{head.body}</Text> : null}
-        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>This is why a move to Done is refused, or Done is missing from the status menu.</Text> : null}
+        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>Until this is fixed, Jira refuses a move to Done, or hides Done in the status menu.</Text> : null}
         {others.length ? (
           <Stack space="space.050">
             {others.map((p, i) => (
