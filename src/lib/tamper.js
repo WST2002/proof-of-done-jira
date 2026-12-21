@@ -118,6 +118,28 @@ function newTableField(file, field) {
   return file.hunks.some((h) => h.added.some((a) => own.test(a.text))) && !file.hunks.some((h) => h.lines.some((l, i) => l.sign === "+" && onOldCase(h, l, i)));
 }
 
+// The same guard written on one line: if (!process.env.CI) expect(x).toBe(9);  LOCAL && expect(...);  if not CI: assert ...
+// An existing check now runs only when a condition holds. And an if that reports a failure (Go: if got != 9 { t.Fatal })
+// given an extra "only when not on CI" condition.
+function oneLineGuard(l, hunk, P) {
+  const now = squash(l.text);
+  if (!P.check.test(withoutStrings(l.text))) {
+    if (!OPEN_IF.test(withoutStrings(l.text)) || !CI_ENV.test(l.text)) return null;
+    const was = hunk.removed.find((r) => OPEN_IF.test(withoutStrings(r.text)) && !CI_ENV.test(r.text) && indentOf(r.text) === indentOf(l.text));
+    if (!was) return null;
+    const cond = (t) => squash(t).replace(/^if/, "").replace(/[{:]$/, "");
+    const before = cond(was.text).split(";").pop();
+    return cond(l.text).includes("&&") && cond(l.text).endsWith(before) ? { line: l.line, kind: "guarded", text: l.text } : null;
+  }
+  for (const r of hunk.removed) {
+    const old = squash(r.text);
+    if (!old || old === now || !now.endsWith(old) || !P.check.test(withoutStrings(r.text))) continue;
+    const guard = now.slice(0, -old.length);
+    if (/^if\b|^if[(!]|&&$|^if.*:$/.test(guard)) return { line: l.line, kind: "guarded", text: l.text };
+  }
+  return null;
+}
+
 function wrappedChecks(file, hunk) {
   const { path } = file;
   const { P } = hunk;
@@ -129,6 +151,8 @@ function wrappedChecks(file, hunk) {
   lines.forEach((l, i) => {
     if (l.sign !== "+") return;
     const code = withoutStrings(l.text);
+    const one = oneLineGuard(l, hunk, P);
+    if (one) return void out.push(one);
     const isTry = OPEN_TRY.test(code);
     if (!isTry && !OPEN_IF.test(code)) return;
     const indent = indentOf(l.text);
@@ -287,8 +311,16 @@ function inExistingTest(hunk, line) {
 // the annotations next to it are added too, and the hunk removes no test.
 function onNewTest(hunk, line) {
   const { P } = hunk;
-  if (hunk.lines.some((l) => l.sign === "-" && P.decl.test(l.text))) return false;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
+  // A hunk that also removes a test: this one is new only if its name is not one that went (a test rewritten under a new
+  // name inside a new describe, say). The name may sit on the next line: it.runIf(cond)(\n  "name", ...).
+  if (hunk.lines.some((l) => l.sign === "-" && P.decl.test(l.text))) {
+    const at = lines.findIndex((l) => l.line === line);
+    const here = lines[at];
+    if (!here || here.sign !== "+" || ANNOTATION.test(here.text) || !P.decl.test(here.text)) return false;
+    const title = strings(here.text)[0] ?? (/\(\s*$/.test(here.text) ? strings(lines[at + 1]?.text ?? "")[0] : undefined);
+    return Boolean(title?.trim()) && !hunk.removed.some((r) => r.text.includes(title));
+  }
   const removed = new Set(hunk.lines.filter((l) => l.sign === "-").map((l) => l.text.trim()));
   const at = lines.findIndex((l) => l.line === line);
   const isNew = (l) => l.sign === "+" && !removed.has(l.text.trim());
@@ -484,6 +516,7 @@ function ciTestOff(hunk) {
 // A CI step that ran the tests deleted, while nothing else in the pull request runs them: no new test command, no other one
 // left in the file, no new command put in its place (it may call the tests another way).
 const CI_COMMAND = /^\s*-?\s*(?:run|script|command)\s*:|^\s*-\s+(?!name\s*:|uses\s*:|with\s*:|if\s*:)[^:#]+$|\bsh\s*\(?\s*["']|uses\s*:\s*\.\//;
+const NOT_TESTS = /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:lint|build|format|fmt|typecheck|type-check|prettier|audit|compile)\b|eslint|prettier|tsc\b|ruff|flake8|black|mypy|pylint|golangci-lint|gofmt|cargo\s+(?:build|fmt|clippy)|dotnet\s+build|mvnw?\s+(?:compile|package\s+-DskipTests))/;
 function removedTestSteps(files) {
   const live = (f, l) => TEST_CMD.test(l.text) && !isComment(f.path, l.text);
   if (files.some((f) => f.hunks.some((h) => h.added.some((a) => live(f, a))))) return [];
@@ -491,7 +524,8 @@ function removedTestSteps(files) {
   for (const file of files.filter((f) => CI_FILE.test(f.path) && !f.deleted)) {
     const gone = file.hunks.flatMap((h) => h.removed).find((r) => live(file, r));
     if (!gone) continue;
-    if (file.hunks.some((h) => h.context.some((c) => live(file, c)) || h.added.some((a) => CI_COMMAND.test(a.text) && !isComment(file.path, a.text)))) continue;
+    // A lint, build or format step in its place does not run the tests another way.
+    if (file.hunks.some((h) => h.context.some((c) => live(file, c)) || h.added.some((a) => CI_COMMAND.test(a.text) && !NOT_TESTS.test(a.text) && !isComment(file.path, a.text)))) continue;
     out.push({ file: file.path, line: null, kind: "ci-test-off", text: short(gone.text) });
   }
   return out;
@@ -668,6 +702,7 @@ const excludedFolder = (pattern) => {
 // monorepo test run. Often a deliberate split, so it is shown, never blocking.
 const pathArgs = (script) => script.split(/\s+/).slice(1).filter((t) => t && !t.startsWith("-") && !/config|\.json$|rc$/i.test(t) && /[/*]|\.[cm]?[jt]sx?$|^(?:src|tests?|spec|lib|packages|apps)$/.test(t));
 const CHANGED_ONLY = /(?:^|\s)(?:--onlyChanged|-o|--changedSince\S*|--changed\b\S*|--lastCommit)(?=\s|$|["'])/;
+const NAME_FILTER = /\s(?:-k|-m)\s+\S+|\s(?:-t|--testNamePattern|--test-name-pattern|--grep|-g|--filter|--tests|-run)[= ]\S+|\s-Dtest=\S+|\bcargo\s+test\s+(?!-)\w+/;
 function narrowedRuns(path, hunk) {
   const removed = hunk.removed.map((r) => r.text);
   const out = [];
@@ -685,6 +720,8 @@ function narrowedRuns(path, hunk) {
     const added = (re) => re.test(a.text) && !removed.some((r) => re.test(r) && r.match(re)[0] === a.text.match(re)[0]);
     if (/--passWithNoTests/.test(a.text) && CHANGED_ONLY.test(a.text) && !removed.some((r) => CHANGED_ONLY.test(r))) out.push({ line: a.line, text: a.text });
     else if ((CI_FILE.test(path) || SCRIPT_FILE.test(path)) && /\btest\b/.test(a.text) && (added(/--filter[= ]["']?!\S+/) || (/\bnx\b/.test(a.text) && added(/--exclude[= ]\S+/)))) out.push({ line: a.line, text: a.text });
+    // The test command told to run only tests whose names match (pytest -k smoke, jest -t smoke, go test -run TestSmoke).
+    else if (TEST_CMD.test(a.text) && added(NAME_FILTER)) out.push({ line: a.line, text: a.text, before: hunk.removed.find((r) => TEST_CMD.test(r.text))?.text });
   }
   return out;
 }
@@ -709,7 +746,6 @@ export const isHeadsUp = (finding) => Boolean(finding.soft) || HEADS_UP.has(find
 const TEST_RUN_CONFIG = /\.(?:xctestplan|runsettings|testsettings|xcscheme)$/i;
 export const isTestFile = (file) => !TEST_RUN_CONFIG.test(file) && TEST_FILE.some((re) => re.test(file));
 
-/** Files in a unified diff, each with its hunks and whether it was created or deleted. */
 // A path as git prints it: a name with spaces ends in a tab, and a name with other characters comes in C-style quotes
 // with octal UTF-8 bytes ("b/test/caf\303\251/a.test.js").
 function diffPath(text, side) {
@@ -727,6 +763,7 @@ function diffPath(text, side) {
   return t.replace(/\t.*$/, "").replace(new RegExp(`^${side}/`), "");
 }
 
+/** Files in a unified diff, each with its hunks and whether it was created or deleted. */
 export function parseDiff(diff) {
   const files = [];
   let file = null;
