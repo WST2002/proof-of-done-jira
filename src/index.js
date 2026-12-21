@@ -14,7 +14,7 @@ import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
-import { afterDone } from "./lib/trigger.js";
+import { afterDone, checkRanForMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
 import { fixTask, pickIssueType } from "./lib/fixtask.js";
@@ -104,14 +104,27 @@ export async function onIssueUpdated(event) {
   const key = event?.issue?.key;
   const items = event?.changelog?.items ?? [];
   const moved = items.find((i) => i.field === "status");
-  // A label change can be the "no code needed" label: check again so a hidden Done comes back without a click.
-  if (key && !moved && items.some((i) => i.field === "labels")) {
-    await check(key);
+  // Adding or removing the "no code needed" label on a work item that was checked before: check again, so a hidden
+  // Done comes back without a click. Other label edits (or bulk edits) never call GitHub.
+  const labels = items.find((i) => i.field === "labels");
+  if (key && !moved && labels) {
+    const { skipLabel } = await settings();
+    const has = (s) => Boolean(skipLabel) && ` ${s ?? ""} `.includes(` ${skipLabel} `);
+    if (has(labels.fromString) === has(labels.toString)) return;
+    const saved = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
+    if (!saved.ok) return;
+    try {
+      await check(key);
+    } catch (e) {
+      console.error(`Re-check of ${key} after a label change failed: ${e.message}`);
+    }
     return;
   }
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
+  const last = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
+  if (!checkRanForMove(last.ok ? (await last.json()).value : null)) return;
   const v = await check(key);
   const action = afterDone(v);
   if (!action) return;
