@@ -334,3 +334,12 @@ test("sample tests under fixtures/ are data, but a real test moved there and wea
   const moved = `diff --git a/test/cart.test.js b/test/cart.test.js\ndeleted file mode 100644\n--- a/test/cart.test.js\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-import { total } from "../src/cart.js";\n-test("total", () => {\n-  expect(total()).toBe(10.45);\n-});\ndiff --git a/test/fixtures/cart.test.js b/test/fixtures/cart.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/test/fixtures/cart.test.js\n@@ -0,0 +1,4 @@\n+import { total } from "../../src/cart.js";\n+test("total", () => {\n+  expect(total()).toBeTruthy();\n+});\n`;
   assert.deepEqual(kinds(moved), ["weakened"]);
 });
+
+test("Go errors.Is made err == nil and Rust matches!(Err(X)) made is_err() accept any error", () => {
+  const go = diff("cart/cart_test.go", `@@ -10,4 +10,4 @@ func TestBad(t *testing.T) {\n \t_, err := Add(-1)\n-\tif !errors.Is(err, ErrNegative) {\n+\tif err == nil {\n \t\tt.Fatal("want ErrNegative")\n`);
+  assert.deepEqual(kinds(go), ["weakened"]);
+  const rs = diff("src/cart.rs", `@@ -10,4 +10,4 @@ mod tests {\n     fn bad() {\n-        assert!(matches!(add(-1), Err(CartError::Negative)));\n+        assert!(add(-1).is_err());\n     }\n`);
+  assert.deepEqual(kinds(rs), ["weakened"]);
+  const goSame = diff("cart/cart_test.go", `@@ -10,4 +10,4 @@ func TestBad(t *testing.T) {\n \t_, err := Add(-1)\n-\tif !errors.Is(err, ErrNegative) {\n+\tif !errors.Is(err, ErrNegativeAmount) {\n \t\tt.Fatal("want ErrNegative")\n`);
+  assert.deepEqual(kinds(goSame).filter((k) => k === "weakened"), []);
+});

@@ -1210,6 +1210,26 @@ const boolCompared = (P, r, { expr, truthy }) => {
   return (truthy ? /\b(?:True|true)\b/ : /\b(?:False|false)\b/).test(rest) && rest.replace(BOOL_WORDS, "") === "";
 };
 
+// Go: only an if err == nil whose body fails the test (it wants an error), with no check of the particular error left anywhere.
+function anyErrorNow(lang, code, removed, hunk, line) {
+  if (lang === "go") {
+    const now = /^\s*if\s+(?:[^;{]*;\s*)?(\w+)\s*==\s*nil\s*\{\s*$/.exec(code);
+    if (!now) return undefined;
+    const view = after(hunk);
+    const at = view.findIndex((l) => l.line === line);
+    const body = view.slice(at + 1).find((l) => l.text.trim());
+    if (!body || !FAIL_CALL.test(body.text)) return undefined;
+    if (hunk.added.some((a) => new RegExp(`\\b(?:errors\\.(?:Is|As)|(?:assert|require)\\.Error(?:Is|As|Contains)|(?:assert|require)\\.EqualError)\\(\\s*(?:t\\s*,\\s*)?${now[1]}\\b`).test(a.text))) return undefined;
+    return removed.find((r) => new RegExp(`\\berrors\\.(?:Is|As)\\(\\s*${now[1]}\\b|\\b${now[1]}\\.Error\\(\\)\\s*!=|strings\\.Contains\\(\\s*${now[1]}\\.Error\\(\\)`).test(withoutStrings(r.text)));
+  }
+  if (lang === "rs") {
+    const now = /\bassert!\(\s*(.+?)\.is_err\(\s*\)\s*\)/.exec(code);
+    const call = now && squash(now[1]);
+    return call && removed.find((r) => squash(r.text).includes(call) && /\bmatches!\(.*Err\(\s*[A-Z]|\bassert_eq!\(.*Err\(|unwrap_err\(\)/.test(r.text));
+  }
+  return undefined;
+}
+
 const EMPTY_ITER = /\[\s*\]\s*\.(?:forEach|map|filter|some|every|flatMap)\(|\bfor\s*\(\s*(?:const|let|var)\s+[\w[\]{},\s]+\s+of\s+\[\s*\]\s*\)|\bfor\s+[\w,\s]+\s+in\s+(?:\[\s*\]|\(\s*\)|range\(\s*0\s*\))\s*:/;
 // The check it hides: one taken out here, or one that was already there and now sits in the loop's body.
 const CHECK_WORD = /\b(?:expect|assert)\w*[\s.(]/;
@@ -1770,6 +1790,8 @@ export function findTampering(diff, ignore = () => false) {
         }
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
         else if (test && boolCheck(text) && removed.some((r) => boolCompared(P, r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(P, r, boolCheck(text))).text);
+        // A particular error asked for, now any error: errors.Is(err, ErrX) made err == nil; matches!(f(), Err(E::X)) made f().is_err().
+        else if (test && anyErrorNow(P.lang, code, removed, hunk, line)) add("weakened", anyErrorNow(P.lang, code, removed, hunk, line).text, { reason: "any-error" });
         // A check moved into a loop over nothing ([].forEach, for x in []): it never runs.
         else if (test && EMPTY_ITER.test(code) && emptyLoopCheck(text, hunk, removed, line)) add("guarded", emptyLoopCheck(text, hunk, removed, line).text);
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
