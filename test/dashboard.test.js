@@ -152,7 +152,8 @@ test("with no override at all there is no override-rate table, and passing work 
 });
 
 test("each project row on the settings page carries the share of its blocks that were overridden", () => {
-  const rows = byProject([item("SHOP-1", over(weakened)), item("SHOP-2", weakened), item("SHOP-3", weakened), item("SHOP-4", weakened), item("WEB-1", weakened)]);
+  const warnedOnly = { ...weakened, done: true, warned: true };
+  const rows = byProject([item("SHOP-1", over(weakened)), item("SHOP-2", weakened), item("SHOP-3", weakened), item("SHOP-4", weakened), item("SHOP-5", warnedOnly), item("WEB-1", weakened)]);
   assert.deepEqual(rows.map((r) => [r.project, r.overrideRate]), [["SHOP", 25], ["WEB", 0]]);
 });
 
