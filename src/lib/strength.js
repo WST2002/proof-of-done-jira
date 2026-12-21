@@ -262,7 +262,9 @@ export function weakerChecks(path, hunk) {
   const expectedKept = (o, n) => {
     const raw = String(o.check.expected ?? "");
     const want = (literals(raw).length ? literals(raw) : [raw.trim()]).filter((x) => x.length >= 3 && !/^(?:-?\d[\d._]*|true|false|True|False|None|null|nil)$/.test(x));
-    return n.check.level >= o.check.level && want.length > 0 && want.every((x) => n.text.includes(x));
+    // The new line must still look at the old value (flags(cmd, ...) for cmd[...]), not only repeat the expected text.
+    const looks = o.check.subjects.some((x) => new RegExp(`(?<![\\w$])${escape(/^[A-Za-z_$][\w$]*/.exec(x)?.[0] ?? x)}(?![\\w$])`).test(n.text));
+    return n.check.level >= o.check.level && looks && want.length > 0 && want.every((x) => n.text.includes(x));
   };
   // assertIn("user", x) written as assert {"user", "link"} <= x.keys(): an added assert line naming the value and every expected text.
   const plusLines = hunk.lines.filter((l) => l.sign === "+").map((l) => l.text);

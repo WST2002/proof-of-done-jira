@@ -245,3 +245,8 @@ test("deleting a file of test cases from a test folder still blocks", () => {
   const d = `diff --git a/tests/cases.json b/tests/cases.json\ndeleted file mode 100644\n--- a/tests/cases.json\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-[\n-  { "input": 2, "want": 4 }\n-]\n`;
   assert.deepEqual(kinds(d), ["deleted-file"]);
 });
+
+test("an exact check replaced by one on another value that only repeats the expected text is still weaker", () => {
+  const py = diff("tests/test_flux.py", `@@ -55,4 +55,5 @@ class TestFlux:\n         cmd = flux().build_submit(array(), ["echo"])\n-        assert cmd[cmd.index("--job-name") + 1] == "wf-convert.{cc}"\n+        assert "--cc=0-99" in cmd\n+        assert NAME == "wf-convert.{cc}"\n`);
+  assert.deepEqual(kinds(py), ["weakened"]);
+});
