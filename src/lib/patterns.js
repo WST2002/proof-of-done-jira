@@ -86,7 +86,7 @@ const TABLES = {
     rs: [/#\[should_panic\b/],
   },
   // Playwright's test.fail() inside a test: with no condition, or a constant true one, the whole test is expected to fail.
-  failInBody: { js: [/^\s*test\.fail\(\s*(?:\)|true\s*[,)])/] },
+  failInBody: { js: [/^\s*test\.fail\(\s*(?:\)|true\s*[,)])/], py: [/^\s*pytest\.xfail\(/] },
   alwaysPasses: {
     js: [/(?<![\w.$])expect\(\s*(true|1)\s*\)\.(toBe|toEqual)\(\s*(true|1)\s*\)|(?<![\w.$])assert(?:\.ok)?\(\s*true\s*\)/],
     py: [/\bassert\s+True\b|\bself\.assertTrue\(\s*True\s*\)/],

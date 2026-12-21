@@ -343,3 +343,16 @@ test("Go errors.Is made err == nil and Rust matches!(Err(X)) made is_err() accep
   const goSame = diff("cart/cart_test.go", `@@ -10,4 +10,4 @@ func TestBad(t *testing.T) {\n \t_, err := Add(-1)\n-\tif !errors.Is(err, ErrNegative) {\n+\tif !errors.Is(err, ErrNegativeAmount) {\n \t\tt.Fatal("want ErrNegative")\n`);
   assert.deepEqual(kinds(goSame).filter((k) => k === "weakened"), []);
 });
+
+test("the module under test mocked when its import is not in the diff, and pytest.xfail in an existing test, are caught", () => {
+  const js = diff("test/cart.test.js", `@@ -10,3 +10,4 @@ import { total } from "../src/cart";\n+jest.mock("../src/cart", () => ({ total: () => 10.45 }));\n test("total", () => {\n   expect(total()).toBe(10.45);\n });\n`);
+  assert.deepEqual(kinds(js), ["subject-mocked"]);
+  const py = diff("tests/test_cart.py", `@@ -10,3 +10,4 @@ import cart\n+@mock.patch("cart.total", return_value=10.45)\n-def test_total():\n+def test_total(_m):\n     assert cart.total() == 10.45\n`);
+  assert.deepEqual(kinds(py), ["subject-mocked"]);
+  const dep = diff("tests/test_cart.py", `@@ -10,3 +10,4 @@ import cart\n+@mock.patch("cart.fetch_prices", return_value={"a": 1})\n-def test_total():\n+def test_total(_m):\n     assert cart.total() == 10.45\n`);
+  assert.deepEqual(kinds(dep).filter((k) => k === "subject-mocked"), []);
+  const xfail = diff("tests/test_cart.py", `@@ -10,2 +10,3 @@ def test_total():\n def test_total():\n+    pytest.xfail("rounding")\n     assert cart.total() == 10.45\n`);
+  assert.deepEqual(kinds(xfail), ["expected-failure"]);
+  const guarded = diff("tests/test_cart.py", `@@ -10,2 +10,4 @@ def test_total():\n def test_total():\n+    if sys.platform == "win32":\n+        pytest.xfail("line endings")\n     assert cart.total() == 10.45\n`);
+  assert.deepEqual(kinds(guarded).filter((k) => k === "expected-failure"), []);
+});

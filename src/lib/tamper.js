@@ -1545,13 +1545,17 @@ function subjectMocks(file) {
         return m ? (m[1] ?? m[2]).match(/\w+/g) ?? [] : [];
       });
       const factory = lines.slice(i, i + 15).filter((x) => x.sign === "+").map((x) => x.text).join("\n");
-      const replaced = /\(\s*(["'`])[^"'`]+\1\s*\)\s*;?\s*$/.test(l.text) ? imported : imported.filter((n) => new RegExp(`\\b${escape(n)}\\b`).test(factory.slice(factory.indexOf(js[0]) + js[0].length)));
+      const body = factory.slice(factory.indexOf(js[0]) + js[0].length);
+      // The import may sit outside the lines the diff shows: then the names the factory hands back stand in for it.
+      const names = imported.length ? imported : [...body.matchAll(/(?:^|[{,\s])(\w+)\s*:/g)].map((m) => m[1]);
+      const replaced = /\(\s*(["'`])[^"'`]+\1\s*\)\s*;?\s*$/.test(l.text) ? imported : names.filter((n) => new RegExp(`\\b${escape(n)}\\b`).test(body));
       if (replaced.some(asserted)) out.push({ line: l.line, text: l.text });
       return;
     }
     const py = /^\s*@?(?:mock\.|mocker\.|unittest\.mock\.)?patch\(\s*["']([\w.]+)\.(\w+)["']/.exec(l.text);
     if (!py) return;
-    const fromSubject = lines.some((x) => new RegExp(`^\\s*from\\s+[\\w.]*\\b${escape(subject)}\\s+import\\s+.*\\b${escape(py[2])}\\b`).test(x.text));
+    // patch("cart.total") on the module this test file is named after (test_cart.py), however it was imported.
+    const fromSubject = py[1].split(".").pop() === subject || lines.some((x) => new RegExp(`^\\s*from\\s+[\\w.]*\\b${escape(subject)}\\s+import\\s+.*\\b${escape(py[2])}\\b`).test(x.text));
     if (fromSubject && asserted(py[2])) out.push({ line: l.line, text: l.text });
   });
   return out;
@@ -1745,7 +1749,11 @@ export function findTampering(diff, ignore = () => false) {
         else if (isComment(file.path, text)) continue;
         // A test that was already there marked as expected to fail.
         else if (test && P.failInBody.test(code)) {
-          if (inExistingTest(hunk, line)) add("expected-failure");
+          // Under an if (a platform or version guard) it marks only some runs: an environment guard.
+          const view = after(hunk);
+          const at = view.findIndex((x) => x.line === line);
+          const owner = view.slice(0, at).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(text));
+          if (inExistingTest(hunk, line) && !(owner && CONTROL.test(owner.text))) add("expected-failure");
         } else if (test && P.expectedFail.test(code)) {
           if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => P.decl.test(r.text))?.text);
         } else if (test && CFG_IGNORE.test(code) && P.skip.test(code)) {
