@@ -1,11 +1,11 @@
 // Forge entry points. The workflow validator, the Rovo agent action and the work item panel all share one check.
-import api, { route } from "@forge/api";
+import api, { route, getAppContext } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import resolverModule from "@forge/resolver";
 import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess, githubTokenWorks, unreadableRepos } from "./lib/github.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
-import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
+import { planSetup, sharedNote, changeLines, oneUpdate, ownRule } from "./lib/setup.js";
 import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateError } from "./lib/demo.js";
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
@@ -442,7 +442,7 @@ async function projectPlans({ projectKey, on, hideDone }) {
     if (!users.includes(String(project.id))) return null;
     if (workflow.isEditable === false) return { locked: workflow.name };
     const caps = await jira(route`/rest/api/3/workflows/capabilities?workflowId=${workflow.id}`);
-    const mine = (type, key) => (caps.forgeRules ?? []).find((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
+    const mine = (type, key) => ownRule(caps.forgeRules, type, key, getAppContext().environmentAri);
     const validator = mine("Validator", "proof-of-done-validator");
     const condition = mine("Condition", "proof-of-done-condition");
     if (!validator || !condition) return null;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planSetup, sharedNote, changeLines, oneUpdate } from "../src/lib/setup.js";
+import { planSetup, sharedNote, changeLines, oneUpdate, ownRule } from "../src/lib/setup.js";
 
 const VAL = { ruleKey: "forge:expression-validator", id: "ari:x/static/proof-of-done-validator" };
 const COND = { ruleKey: "forge:expression-condition", id: "ari:x/static/proof-of-done-condition" };
@@ -116,4 +116,14 @@ test("Declined or Cancel request ends work without finishing it, so it gets no c
   assert.deepEqual(on.changes.map((c) => c.transition), ["Done"]);
   const off = planSetup({ workflow: wf, statuses: st, validator: VAL, condition: COND, on: false });
   assert.deepEqual(off.changes.map((c) => c.transition), ["Cancel request"]);
+});
+
+test("picks this environment's own rule when Jira lists several environments of the app", () => {
+  const rule = (env, kind) => ({ ruleType: kind === "v" ? "Validator" : "Condition", id: `ari:cloud:ecosystem::extension/app1/${env}/static/proof-of-done-${kind === "v" ? "validator" : "condition"}` });
+  const rules = [rule("prod", "v"), rule("dev", "v"), rule("prod", "c"), rule("dev", "c")];
+  assert.equal(ownRule(rules, "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev").id, rules[1].id);
+  assert.equal(ownRule(rules, "Condition", "proof-of-done-condition", "ari:cloud:ecosystem::environment/app1/prod").id, rules[2].id);
+  assert.equal(ownRule([rules[0]], "Validator", "proof-of-done-validator", "ari:cloud:ecosystem::environment/app1/dev").id, rules[0].id);
+  assert.equal(ownRule(rules, "Validator", "proof-of-done-validator", undefined).id, rules[0].id);
+  assert.equal(ownRule([], "Validator", "proof-of-done-validator", "x"), undefined);
 });

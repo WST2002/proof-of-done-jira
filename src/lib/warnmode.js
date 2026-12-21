@@ -34,7 +34,10 @@ export function applyWarnMode(v, key, warnProjects) {
   const reason = v.message
     .replace(/^Not done yet:/, "Why it would be blocked:")
     .replace(/, so Done stays blocked until it is back: press Check again in a minute\./, ". Press Check again in a minute.")
-    .replace(/, so Done is blocked for now:/, ":");
+    .replace(/, so Done is blocked for now:/, ":")
+    // The work item is already let through, so there is nothing to "try again": say what the next check needs.
+    .replace(/Fix these, then try again\.$/, "Fix these so the next check passes.")
+    .replace(/Link a pull request, then try again\.$/, "Link a pull request so the next check can read it.");
   return {
     ...v,
     done: true,
