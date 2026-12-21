@@ -1122,6 +1122,8 @@ const EMPTY_PY = /^==(?:\[\]|\{\}|""|''|0|None|\(\)|set\(\))$/;
 const boolCompared = (P, r, { expr, truthy }) => {
   // assert x == [] written as assert not x.
   if (P.lang === "py" && !truthy && squash(r.text).startsWith(`assert${squash(expr)}`) && EMPTY_PY.test(squash(r.text).slice(`assert${squash(expr)}`.length))) return true;
+  // assert x is True / assert x == True written as assert x (and False as assert not x).
+  if (P.lang === "py" && new RegExp(`^assert${escape(squash(expr))}(?:is|==)${truthy ? "True" : "False"}$`).test(squash(r.text.replace(/\s+#[^"']*$/, "")))) return true;
   const at = squash(r.text).indexOf(squash(expr));
   if (at < 0 || !P.strong.test(r.text)) return false;
   const rest = squash(r.text).slice(0, at) + " " + squash(r.text).slice(at + squash(expr).length);
@@ -1639,7 +1641,8 @@ export function findTampering(diff, ignore = () => false) {
         } else if (test && P.alwaysPasses.test(code)) add("always-passes");
         // An assertion inside a catch that drops the error can never fail the test.
         else if (test && P.check.test(code) && SWALLOW.test(code)) add("always-passes");
-        else if (test && selfCompare(text) && removed.some((r) => strong(r.text) && r.text.includes(selfCompare(text).trim()))) add("always-passes", removed.find((r) => strong(r.text) && r.text.includes(selfCompare(text).trim())).text);
+        // An old check that already compared the value with itself (assertEqual(f(x), f(x)) written as assert f(x) == f(x)) is the same check.
+        else if (test && selfCompare(text) && !removed.some((r) => squash(selfCompare(r.text) ?? "") === squash(selfCompare(text))) && removed.some((r) => strong(r.text) && r.text.includes(selfCompare(text).trim()) && !selfCompare(r.text))) add("always-passes", removed.find((r) => strong(r.text) && r.text.includes(selfCompare(text).trim()) && !selfCompare(r.text)).text);
         else if (test && fakedResult(file.path, hunk, line, text)) add("always-passes", fakedResult(file.path, hunk, line, text).text, { reason: "faked" });
         else if (test && hollowCheck(text, hunk, line)) {
           const { kind, reason, was } = hollowCheck(text, hunk, line);

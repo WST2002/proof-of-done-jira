@@ -31,8 +31,9 @@ function condition(expr, P) {
   const py = P.lang === "py";
   const parts = /^(.*?)\s*(===|!==|==|!=|>=|<=|(?<![=-])>|<)\s*(.*)$/s.exec(e);
   if (py) {
-    const inn = /^(.+?)\s+(?:not\s+)?in\s+(.+)$/s.exec(e);
-    if (inn && !/["'].*\bin\b.*["']/.test(inn[1])) return { level: PART, subjects: subjectsOf(inn[2]), expected: inn[1] };
+    const inn = /^(.+?)\s+(not\s+)?in\s+(.+)$/s.exec(e);
+    // x not in y says something is absent: another claim than any value check, never a looser one.
+    if (inn && !/["'].*\bin\b.*["']/.test(inn[1])) return { level: PART, subjects: subjectsOf(inn[3]), expected: inn[1], ...(inn[2] ? { absent: true } : {}) };
     const is = /^(.+?)\s+is\s+(not\s+)?(True|False|None)$/.exec(e);
     if (is) return { level: is[2] ? EXISTS : EXACT, subjects: subjectsOf(is[1]), expected: is[3] };
     const same = /^(.+?)\s+is\s+(?!not\b)(.+)$/.exec(e);
@@ -48,7 +49,7 @@ function condition(expr, P) {
     if (/^!=/.test(parts[2])) return { level: /^(?:null|nil|None|undefined|0|""|'')$/.test(parts[3].trim()) ? EXISTS : RANGE, subjects: subjectsOf(parts[1], parts[3]), expected: parts[3] };
     return { level: RANGE, subjects: subjectsOf(parts[1], parts[3]), expected: parts[3] };
   }
-  return { level: EXISTS, subjects: subjectsOf(e), expected: "" };
+  return { level: EXISTS, subjects: subjectsOf(e), expected: "", ...(/^[\w.$[\]"'()]+$/.test(e) && !/^(?:not\b|!)/.test(e) ? { truthy: true } : {}) };
 }
 
 const words = (s) => new Set(s.split(" "));
@@ -278,15 +279,16 @@ export function weakerChecks(path, hunk) {
       continue;
     }
     // "Nothing" that became a value is another result, not a looser check of the same one.
-    const o = values.find((x) => sameSubject(x.check, n.check) && !(n.check.level === PART && /^(?:["'`]{2}|\[\]|\{\}|null|undefined|None|0)$/.test(squash(x.check.expected))) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
+    const o = values.find((x) => sameSubject(x.check, n.check) && !(n.check.level === PART && /^(?:["'`]{2}|\[\]|\{\}|null|undefined|None|0)$/.test(squash(x.check.expected))) && !(n.check.truthy && /^(?:False|false|None|null|nil|0)$/.test(squash(x.check.expected))) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
     if (o) {
       // Two or more partial checks on one value may add up to the old one; the same value only asked to be contained allows extras.
       const parts = now.filter((x) => x.check.level === PART && sameSubject(x.check, o.check)).length;
       const same = bare(n.check.expected) !== "" && bare(n.check.expected) === bare(o.check.expected);
       // Playwright's toContainText with the whole text ignores no more than space around it.
       if (same && /\.toContainText\(/.test(n.text)) continue;
-      report(n, o, n.check.level === PART && (parts > 1 || same) ? { reason: "partial", soft: true } : n.check.level === PART ? { reason: "partial" } : {});
-    } else if (was.length === 1 && now.length === 1 && values.length === 1 && values[0].check.level === EXACT && n.check.level === EXISTS) report(n, values[0], { reason: "other-subject", soft: true });
+      // x not in y in place of an exact check on y: another claim, shown to look at, not blocked.
+      report(n, o, n.check.absent ? { reason: "partial", soft: true } : n.check.level === PART && (parts > 1 || same) ? { reason: "partial", soft: true } : n.check.level === PART ? { reason: "partial" } : {});
+    } else if (was.length === 1 && now.length === 1 && values.length === 1 && values[0].check.level === EXACT && n.check.level === EXISTS && !(n.check.truthy && /^(?:False|false|None|null|nil|0)$/.test(squash(values[0].check.expected)))) report(n, values[0], { reason: "other-subject", soft: true });
   }
   return out;
 }

@@ -143,3 +143,22 @@ test("a platform if moved unchanged from a deleted test file is not a new guard;
   const fresh = diff("tests/test_terminal.py", `@@ -10,3 +10,4 @@ import sys\n class PosixTests(unittest.TestCase):\n     def test_read(self):\n-        self.assertEqual(read(), "x")\n+        if sys.platform != "win32":\n+            self.assertEqual(read(), "x")\n`);
   assert.deepEqual(kinds(fresh), ["guarded"]);
 });
+
+test("Python: assert (a, b) == (x, y) is a real check; assert (x == 1, msg) still always passes; an old self-compare kept is not new", () => {
+  const py = (added) => diff("tests/test_round.py", `@@ -230,3 +230,3 @@ def test_reply():\n     reply = run()\n-    assert reply.success is False\n+    ${added}\n`);
+  assert.deepEqual(kinds(py(`assert (reply.success, reply.msg) == (False, "no state")`)), []);
+  assert.deepEqual(kinds(py(`assert (reply.success is False, "should fail")`)), ["always-passes"]);
+  const same = diff("tests/test_reg.py", `@@ -20,3 +20,3 @@ class T:\n     callback = object()\n-        self.assertEqual(registry.register(callback), registry.register(callback))\n+        assert registry.register(callback) == registry.register(callback)\n`);
+  assert.deepEqual(kinds(same), []);
+});
+
+test("Python: a new absence check or the opposite outcome is not a looser form of an old exact check; a bare truthy check for an exact value still is", () => {
+  const py = (added) => diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_a():\n     reply = run()\n-    assert reply.success is True\n+    ${added}\n`);
+  assert.deepEqual(kinds(py("assert reply.success")), ["bool-loosened(heads-up)"]);
+  const neg = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_a():\n     orders = load()\n-    assert orders["org_id"] == {"nn"}\n+    assert "legacy_code" not in orders\n`);
+  assert.deepEqual(kinds(neg), ["weakened(heads-up)"]);
+  const flip = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_a():\n     reply = run()\n-    assert reply.success is False\n+    assert reply.success\n`);
+  assert.deepEqual(kinds(flip), []);
+  const exact = diff("tests/test_a.py", `@@ -10,3 +10,3 @@ def test_a():\n     total = run()\n-    assert total == 90\n+    assert total\n`);
+  assert.deepEqual(kinds(exact), ["weakened"]);
+});

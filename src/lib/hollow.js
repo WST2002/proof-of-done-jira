@@ -40,13 +40,23 @@ function runsLater(text, removed) {
   return was && { kind: "always-passes", reason: "not-awaited", was };
 }
 
+const closesAtEnd = (inner) => {
+  let depth = 0;
+  for (const c of withoutStrings(inner)) {
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c) && --depth < 0) return false;
+  }
+  return true;
+};
+
 // ... || true, and Python's assert (x == 90, "message"), which checks a tuple that is never empty.
 function alwaysTrue(text, removed) {
   const without = withoutStrings(text).search(OR_TRUE) >= 0 ? bare(text.replace(OR_TRUE, "")) : undefined;
   const loosened = without && removed.find((r) => bare(r.text) === without || bare(r.text) === without.replace(/^assert\((.*)\)$/, "assert$1"));
   if (loosened) return { kind: "always-passes", reason: "always-true", was: loosened };
   const tuple = /^\s*assert\s*\((.+)\)\s*$/.exec(text);
-  const parts = tuple && topArgs(tuple[1]);
+  // The bracket after assert must close at the end: assert (a, b) == (1, 2) compares two tuples, a real check.
+  const parts = tuple && closesAtEnd(tuple[1]) && topArgs(tuple[1]);
   if (!parts || parts.length < 2) return undefined;
   const was = removed.find((r) => squash(r.text).startsWith(`assert${squash(parts[0])}`));
   return was && { kind: "always-passes", reason: "always-true", was };
