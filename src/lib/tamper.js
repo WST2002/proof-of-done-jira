@@ -947,7 +947,7 @@ function settleReindented(hunk) {
 
 // What a weak assertion checks: expect(X).toBeDefined() -> X, assert.ok(X) / assert(X) -> X, Python assert X -> X.
 function subject(text) {
-  const jest = /expect\(\s*(.+?)\s*\)\s*\.(?:not[._])?to/.exec(text);
+  const jest = /expect\(\s*(.+?)\s*\)\s*\.(?:not[._])?to/.exec(text) ?? /\b(?:Expect|Ω)\(\s*(.+?)\s*\)\s*\.\s*(?:To|NotTo|ToNot|Should|ShouldNot)\(/.exec(text);
   if (jest) return jest[1].trim();
   // A catch-all pytest.raises replaces the precise one it sits in place of.
   if (/\bpytest\.raises\(/.test(text)) return "pytest.raises";

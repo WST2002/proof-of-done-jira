@@ -176,3 +176,22 @@ test("jest thresholds moved to vitest as thresholds: { 100: true } are kept; cov
   const cov = `diff --git a/vitest.config.ts b/vitest.config.ts\nnew file mode 100644\n--- /dev/null\n+++ b/vitest.config.ts\n@@ -0,0 +1,9 @@\n+export default defineConfig({\n+    test: {\n+        include: ['src/**/*.test.ts'],\n+        coverage: {\n+            exclude: [\n+                'src/tests/**/*.ts',\n+            ],\n+        },\n+    },\n+});\n`;
   assert.deepEqual(kinds(cov), []);
 });
+
+test("Go: tests moved to Ginkgo It blocks with Gomega checks are still tests; dropping one still counts", () => {
+  const go = (its) => diff("pkg/gw/gw_test.go", `@@ -1,6 +1,${4 + its.length} @@ package gw\n-func TestStatus(t *testing.T) {\n-\tif got := Status(); got != "ok" {\n-\t\tt.Fatalf("got %s", got)\n-\t}\n-}\n+var _ = Describe("Status", func() {\n${its.map((n) => `+\tIt("${n}", func() {\n+\t\tExpect(Status()).To(Equal("ok"))\n+\t})\n`).join("")}+})\n`);
+  assert.deepEqual(kinds(go(["returns ok"])), []);
+});
+
+test("Go Gomega: an exact Equal made into NotTo(BeNil()) is weaker; an It block taken out is a removed test", () => {
+  const w = (now) => diff("pkg/gw/gw_test.go", `@@ -1,5 +1,5 @@ package gw\n var _ = Describe("Status", func() {\n \tIt("returns ok", func() {\n-\t\tExpect(Status()).To(Equal("ok"))\n+\t\t${now}\n \t})\n })\n`);
+  assert.deepEqual(kinds(w("Expect(Status()).NotTo(BeNil())")), ["weakened"]);
+  assert.deepEqual(kinds(w(`Expect(Status()).To(BeEquivalentTo("ok"))`)), []);
+  const gone = diff("pkg/gw/gw_test.go", `@@ -1,9 +1,5 @@ package gw\n var _ = Describe("Status", func() {\n \tIt("returns ok", func() {\n \t\tExpect(Status()).To(Equal("ok"))\n \t})\n-\tIt("returns down when off", func() {\n-\t\tExpect(Off()).To(Equal("down"))\n-\t})\n })\n`);
+  assert.deepEqual(kinds(gone), ["removed-tests"]);
+});
+
+test("Go Ginkgo: an It made pending (PIt / XIt) or focused (FIt) is caught", () => {
+  const g = (now) => diff("pkg/gw/gw_test.go", `@@ -1,5 +1,5 @@ package gw\n var _ = Describe("Status", func() {\n-\tIt("returns ok", func() {\n+\t${now}("returns ok", func() {\n \t\tExpect(Status()).To(Equal("ok"))\n \t})\n })\n`);
+  assert.deepEqual(kinds(g("PIt")), ["skipped"]);
+  assert.deepEqual(kinds(g("FIt")).length, 1);
+});

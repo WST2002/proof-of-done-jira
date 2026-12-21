@@ -48,6 +48,8 @@ const TABLES = {
     scala: [/^\s*ignore\s*\(/, /^\s*ignore\s+(?:should|must|can|in)\b/],
     swift: [/@(?:Test|Suite)\s*\(.*\.disabled\(/],
     ex: [/^\s*@(?:module|describe)?tag\s+(?::skip\b|skip:)/],
+    // Ginkgo: PIt / XIt (pending), FIt (focus: everything else stops running), and the same for Describe, Context, Entry.
+    go: [/^\s*(?:[PXF](?:It|Describe|Context|When|Entry|DescribeTable|Specify))\(\s*["`]/],
   },
   // Skips that turn a test off whatever the machine: a focus, a constant condition, an assumption that always fails.
   alwaysSkip: {
@@ -112,7 +114,11 @@ const TABLES = {
     kt: [/\.shouldNotBeNull\(\s*\)|\.shouldNotBeEmpty\(\s*\)|\.shouldBeInstanceOf<|\bshouldNotBe\s+null\b/],
     scala: [/\bshould(?:Not)?\s+not\s+be\s*\(?\s*null\b|\bshould\s+not\s+be\s*\(?\s*null\b|\bshouldNot\s+be\s*\(?\s*null\b/],
     cs: [/\bAssert\.(?:IsNotNull|NotNull|IsTrue|True|IsNotEmpty|NotEmpty|IsInstanceOf\w*|IsType\w*|IsAssignableFrom\w*)\b|\bAssert\.That\(.*\bIs\.(?:Not\.Null|Not\.Empty|True)\b/],
-    go: [/\b(?:assert|require)\.(?:NotNil|NotEmpty|True|NotZero|Positive|IsType|Implements)\(\s*t\b/],
+    go: [
+      /\b(?:assert|require)\.(?:NotNil|NotEmpty|True|NotZero|Positive|IsType|Implements)\(\s*t\b/,
+      // Gomega: Expect(x).NotTo(BeNil()), .To(BeTrue()), .To(Not(BeEmpty())), .ToNot(HaveOccurred()) is the error check, not this.
+      /\.\s*(?:NotTo|ToNot|ShouldNot)\(\s*(?:BeNil|BeEmpty|BeZero)\(\s*\)\s*\)|\.\s*(?:To|Should)\(\s*(?:BeTrue\(\s*\)|Not\(\s*(?:BeNil|BeEmpty|BeZero)\(\s*\)\s*\))\s*\)/,
+    ],
     rs: [/\bassert!\(\s*(?:[^,;]*\.(?:is_some|is_ok)\(\s*\)|![^,;]*\.(?:is_empty|is_none|is_err)\(\s*\))\s*\)/],
     php: [JUNIT_EMPTY, /\bassert(?:NotEmpty|Is(?:String|Int|Array|Bool|Float|Numeric|Object|Iterable|Callable|Scalar)|InstanceOf)\(/],
     rb: [/\.(?:not_to|to_not)\s+be_(?:nil|empty|blank)\b|\.to\s+be_(?:truthy|present|a|an|kind_of|instance_of)\b/],
@@ -141,6 +147,7 @@ const TABLES = {
     go: [
       /\bt\.(?:Errorf|Fatalf|Error|Fatal)\(|\b(?:assert|require)\.(?:Equal\w*|NotEqual\w*|NotContains|NotSame|NotRegexp|NotSubset|NotErrorIs|Len|Contains|ErrorIs|ErrorAs|EqualError|ErrorContains|Panics\w*|Same|InDelta\w*|InEpsilon\w*|Regexp|Subset|ElementsMatch|JSONEq|YAMLEq|Exactly)\(\s*t\b/,
       /\bassert\w*\s*\(?.*(?:==|!=|Equal)/,
+      /\.\s*(?:To|NotTo|ToNot|Should|ShouldNot)\(\s*(?:Equal|BeEquivalentTo|BeIdenticalTo|HaveLen|ConsistOf|HaveExactElements|MatchError|HaveKeyWithValue|ContainElement|ContainSubstring|HaveValue|HaveField|MatchJSON|BeNumerically)\(/,
     ],
     rs: [/\bassert_(?:eq|ne|matches)!\(|\bassert\w*!\s*\(?.*(?:==|!=)/],
     php: [/\bassert\w*\s*\(?.*(?:==|!=|Equal)|\bassert(?:Throws\w*|Same|Count|StringContainsString|StringStartsWith|StringEndsWith|MatchesRegularExpression|ArrayHasKey|Contains\w*|JsonStringEqualsJsonString|SameSize)\s*\(/],
@@ -155,7 +162,8 @@ const TABLES = {
     py: [/\bassert\w*[\s.(]|\bself\.assert\w*\(|\bpytest\.raises\(|\.assert_\w+\(/],
     jvm: [/\bassert\w*[\s.(<]|\bassert[A-Z]\w*\(|\bverify\(\s*[\w.]+\s*(?:,\s*\w+\([^()]*\)\s*)?\)\s*\.|\bverify(?:NoMoreInteractions|NoInteractions|ZeroInteractions)\(|\bshould(?:Be|NotBe|Equal|Contain|Throw|NotBeNull|BeNull|HaveSize)\w*\b|\bshould\s+(?:be|equal|not|contain)\b/],
     cs: [/\bAssert\.\w+|\.Should\(\)\.|\.Verify\(|\.Received\(/],
-    go: [/\bt\.(?:Error|Fatal)f?\(|\b(?:assert|require)\.[A-Z]\w*\(/],
+    // Gomega: Expect(x).To(Equal(y)), Eventually(f).Should(Succeed()).
+    go: [/\bt\.(?:Error|Fatal)f?\(|\b(?:assert|require)\.[A-Z]\w*\(|\b(?:Expect|Eventually|Consistently|Ω)\(.*\)\s*\.\s*(?:To|NotTo|ToNot|Should|ShouldNot)\(/],
     rs: [/\b(?:debug_)?assert\w*!\(/],
     php: [/\bassert\w*[\s.(]|\bexpectException\w*\(|\bexpect\(/],
     rb: [/\bexpect\(|\bexpect\s*\{|\bassert\w*[\s.(]|\.should\b/],
@@ -183,7 +191,8 @@ const TABLES = {
   test: {
     js: [/^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*(?<=\.(?:skipIf|runIf))\s*\(|^\s*(?:it|test|xit|fit|xtest|specify)(?!\.(?:describe|before\w*|after\w*|use|step|extend|setTimeout|slow|info|fail|expect|suite|configure)\b)(?!(?:\.\w+)*\.(?:skip|fixme)\s*\(\s*[^"'`\s])(?:\.\w+)*\s*(?:\(\s*(?:["'`[]|$|[\w.$]+\s*[,(+)])|`)/],
     py: [/^\s*(?:async\s+)?def\s+test/],
-    go: [/^\s*func\s+Test\w*\(/],
+    // Ginkgo: It("...", func() { ... }) and table Entry("...", ...).
+    go: [/^\s*func\s+Test\w*\(/, /^\s*(?:[FPX]?It|[FPX]?Entry|[FPX]?Specify)\(\s*["`]/],
     rs: [/^\s*#\[(?:\w+::)*\w*test\b[^\]]*\]/],
     java: [/^\s*public\s+void\s+test\w*\s*\(/],
     jvm: [/@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|Property)\b/],
@@ -234,7 +243,7 @@ const TABLES = {
   skipCall: {
     js: [/\b(?:t|this|ctx|context)\.skip\(|(?<![\w.$])pending\(/],
     py: [/\bpytest\.skip\(|\bself\.skipTest\(|\braise\s+(?:unittest\.)?SkipTest\b/],
-    go: [/\bt\.Skip(?:Now|f)?\(/],
+    go: [/\bt\.Skip(?:Now|f)?\(|(?<![\w.])Skip\(\s*["`]/],
     php: [/(?:\$this->|self::|static::)markTest(?:Skipped|Incomplete)\(/],
     swift: [/\bthrow\s+XCTSkip\(/],
     rb: [/^\s*(?:skip|pending)(?:\s*$|\s*\(|\s+["'])/],
