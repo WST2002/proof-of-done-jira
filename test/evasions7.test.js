@@ -330,7 +330,14 @@ test("an awaited rejects or resolves check made loose is caught like any other",
 
 test("sample tests under fixtures/ are data, but a real test moved there and weakened is still caught", () => {
   const sample = diff("crates/x/tests/fixtures/parity.test.ts", `@@ -20,2 +20,3 @@\n test('A', () => { expect(2).toBe(2) });\n+test('B', () => { expect.assertions(1); expect(1).toBe(1) });\n`);
-  assert.deepEqual(kinds(sample), []);
+  assert.deepEqual(kinds(sample).filter((k) => !k.endsWith("(heads-up)")), []);
+  const weakSample = diff("tests/cases/cart.test.js", `@@ -1,3 +1,3 @@
+ test("total", () => {
+-  expect(total(cart)).toBe(30);
++  expect(total(cart)).toBeDefined();
+ });
+`);
+  assert.deepEqual(kinds(weakSample), ["weakened(heads-up)"]);
   const moved = `diff --git a/test/cart.test.js b/test/cart.test.js\ndeleted file mode 100644\n--- a/test/cart.test.js\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-import { total } from "../src/cart.js";\n-test("total", () => {\n-  expect(total()).toBe(10.45);\n-});\ndiff --git a/test/fixtures/cart.test.js b/test/fixtures/cart.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/test/fixtures/cart.test.js\n@@ -0,0 +1,4 @@\n+import { total } from "../../src/cart.js";\n+test("total", () => {\n+  expect(total()).toBeTruthy();\n+});\n`;
   assert.deepEqual(kinds(moved), ["weakened"]);
 });
@@ -355,4 +362,71 @@ test("the module under test mocked when its import is not in the diff, and pytes
   assert.deepEqual(kinds(xfail), ["expected-failure"]);
   const guarded = diff("tests/test_cart.py", `@@ -10,2 +10,4 @@ def test_total():\n def test_total():\n+    if sys.platform == "win32":\n+        pytest.xfail("line endings")\n     assert cart.total() == 10.45\n`);
   assert.deepEqual(kinds(guarded).filter((k) => k === "expected-failure"), []);
+});
+
+test("review round: a removed if is a moved guard only over the same checks; table guards need the enclosing function's own parameter", () => {
+  const ev = (rem) => `diff --git a/tests/a.test.js b/tests/a.test.js\n--- a/tests/a.test.js\n+++ b/tests/a.test.js\n@@ -1,5 +1,3 @@\n it('a', () => {\n${rem}   expect(a()).toBe(1);\n@@ -20,3 +18,5 @@\n it('b', () => {\n+  if (enabled) {\n-  expect(total()).toBe(30);\n+    expect(total()).toBe(30);\n+  }\n });\n`;
+  assert.ok(kinds(ev(`-  if (enabled) {\n-    doSlow();\n-  }\n`)).includes("guarded"));
+  const py = diff("tests/test_a.py", `@@ -1,2 +1,4 @@\n-def test_total():\n-    assert total() == 30\n+def test_total(check=False):\n+    if check:\n+        assert total() == 30\n`);
+  assert.deepEqual(kinds(py), ["guarded"]);
+  const one = diff("test/a.test.js", `@@ -1,3 +1,5 @@\n it("x", () => {\n-  expect(total()).toBe(30);\n+  [false].forEach((run) => {\n+    if (run) {\n+      expect(total()).toBe(30);\n+    }\n+  });\n });\n`);
+  assert.deepEqual(kinds(one), ["guarded"]);
+  const other = diff("test/a.test.js", `@@ -1,3 +1,6 @@\n it("x", () => {\n+  const noop = (enabled) => enabled;\n-  expect(total()).toBe(30);\n+  if (enabled) {\n+    expect(total()).toBe(30);\n+  }\n });\n`);
+  assert.deepEqual(kinds(other), ["guarded"]);
+});
+
+test("review round: a band joined by ||, or with a power, hex, name or huge bound, still blocks; py chained ranges are read", () => {
+  const js = (now) => diff("test/n.test.js", `@@ -60,3 +60,3 @@\n test("t", () => {\n-  assert.equal(req.timeout, 95000);\n+  ${now}\n });\n`);
+  for (const now of ["assert.ok(req.timeout > 94900 || req.timeout <= 95000);", "assert.ok(req.timeout >= 0 && req.timeout <= 10 ** 9);", "assert.ok(req.timeout >= 0 && req.timeout <= 0x7fffffff);", "assert.ok(req.timeout >= MIN && req.timeout <= MAX);"]) assert.deepEqual(kinds(js(now)), ["weakened"], now);
+  const py = (now) => diff("tests/test_a.py", `@@ -1,2 +1,2 @@ def test_t():\n-    assert results[0] == 95000\n+    ${now}\n`);
+  assert.deepEqual(kinds(py("assert 94900 < results[0] <= 95000")), ["weakened(heads-up)"]);
+  assert.deepEqual(kinds(py("assert 0 <= results[0] <= 10**9")), ["weakened"]);
+  assert.deepEqual(kinds(py("assert 0 < results[0] <= 1000000")), ["weakened"]);
+});
+
+test("review round: a skip moved to the next test is caught; fixture tests weakened are shown; a one-line guard is read in every form", () => {
+  const go = diff("pkg/a_test.go", `@@ -1,8 +1,8 @@\n func TestA(t *testing.T) {\n \tdoA()\n-\tt.Skip("flaky on CI")\n }\n func TestB(t *testing.T) {\n+\tt.Skip("flaky on CI")\n \tdoB()\n }\n`);
+  assert.deepEqual(kinds(go), ["skipped"]);
+  const collapse = diff("test/a.test.js", `@@ -1,5 +1,3 @@\n it("x", () => {\n-  if (hasTax) {\n-    expect(total()).toBe(33);\n-  }\n+  if (hasTax) expect(total()).toBe(33);\n });\n`);
+  assert.deepEqual(kinds(collapse), []);
+  for (const now of ["if (LOCAL) expect(total()).toBe(33)", "skipChecks || expect(total()).toBe(33);", "process.env.CI ? null : expect(total()).toBe(33);"]) {
+    const d = diff("test/a.test.js", `@@ -1,3 +1,3 @@\n it("x", () => {\n-  expect(total()).toBe(33);\n+  ${now}\n });\n`);
+    assert.deepEqual(kinds(d), ["guarded"], now);
+  }
+  const row = diff("test/a.test.js", `@@ -1,5 +1,5 @@\n test("art", () => {\n   for (const k of EFFECT_ART) {\n-    assert.ok(src.includes(k));\n+    if (k !== 'ultimate-burst') assert.ok(src.includes(k));\n   }\n });\n`);
+  assert.deepEqual(kinds(row), ["guarded(heads-up)"]);
+});
+
+test("review round: list to count kept when items are still checked; count, any-error, exclusions, xfail and CI rules read every form", () => {
+  const items = diff("test/a.test.js", `@@ -1,3 +1,5 @@\n it("x", () => {\n-  expect(names).toEqual(['a', 'b']);\n+  expect(names).toHaveLength(2);\n+  expect(names).toContain('a');\n+  expect(names).toContain('b');\n });\n`);
+  assert.deepEqual(kinds(items).filter((k) => !k.endsWith("(heads-up)")), []);
+  const len = diff("test/a.test.js", `@@ -1,3 +1,3 @@\n it("x", () => {\n-  assert.deepEqual(names, ['a', 'b']);\n+  assert.equal(names.length, 2);\n });\n`);
+  assert.deepEqual(kinds(len), ["weakened"]);
+  const commented = diff("test/a.test.js", `@@ -1,4 +1,4 @@\n it("x", () => {\n-  expect.assertions(1);\n+  // expect.assertions(1);\n   return f().catch((e) => expect(e.message).toMatch("bad"));\n });\n`);
+  assert.ok(kinds(commented).includes("count-removed"));
+  const split = diff("pkg/a_test.go", `@@ -1,5 +1,8 @@\n \terr := f()\n-\tif err == nil || !errors.Is(err, ErrX) {\n+\tif err == nil {\n+\t\tt.Fatal("want error")\n+\t}\n+\tif !errors.Is(err, ErrX) {\n \t\tt.Fatalf("want ErrX")\n \t}\n`);
+  assert.deepEqual(kinds(split), []);
+  const oneLine = diff("pkg/a_test.go", `@@ -1,4 +1,2 @@\n \terr := f()\n-\tif !errors.Is(err, ErrX) {\n-\t\tt.Fatal("want ErrX")\n-\t}\n+\tif err == nil { t.Fatal("want") }\n`);
+  assert.ok(kinds(oneLine).includes("weakened"));
+  const rs = diff("tests/a.rs", `@@ -1,1 +1,1 @@\n-    assert!(matches!(parse("x"), Err(E::Bad)));\n+    assert!(parse("x").is_err(), "should fail");\n`);
+  assert.deepEqual(kinds(rs), ["weakened"]);
+  const widened = diff("jest.config.js", `@@ -1,5 +1,5 @@\n module.exports = {\n   testPathIgnorePatterns: [\n-    '/tests/legacy/',\n+    '/tests/legacy/|/tests/',\n   ],\n };\n`);
+  assert.deepEqual(kinds(widened), ["excluded"]);
+  const xfail = diff("tests/test_a.py", `@@ -1,2 +1,4 @@\n def test_a():\n+    for _ in [1]:\n+        pytest.xfail('broken')\n     assert f() == 1\n`);
+  assert.ok(kinds(xfail).includes("expected-failure"));
+  const ci = diff(".github/workflows/ci.yml", `@@ -1,4 +1,4 @@\n jobs:\n   test:\n     steps:\n-      - run: npm test\n+      - run: npm run lint && npm run unit\n`);
+  assert.deepEqual(kinds(ci), []);
+  const tol = (now) => kinds(diff("tests/test_a.py", `@@ -1,2 +1,2 @@ def test_t():\n-    assert total(c) == 30\n+    ${now}\n`));
+  assert.deepEqual(tol("assert total(c) == approx(30, abs=float('inf'))"), ["tolerance"]);
+  assert.deepEqual(tol("self.assertAlmostEqual(total(c), 30, delta=100)"), ["tolerance"]);
+  const k = diff("pytest.ini", `@@ -1,2 +1,2 @@\n [pytest]\n-addopts = -ra\n+addopts = -ra -k smoke\n`);
+  assert.deepEqual(kinds(k), ["tests-narrowed(heads-up)"]);
+});
+
+test("review round: a long rewrite of thousands of checks is read in well under two seconds", () => {
+  const rem = [], add = [];
+  for (let i = 0; i < 4000; i++) { rem.push(`-  expect(compute${i}(input${i})).toBe(${i});`); add.push(`+  expect(compute${i}(input${i})).toEqual(${i + 1});`); }
+  const started = Date.now();
+  diff("test/big.test.js", `@@ -1,4002 +1,4002 @@\n it('x', () => {\n${rem.join("\n")}\n${add.join("\n")}\n });\n`);
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
 });

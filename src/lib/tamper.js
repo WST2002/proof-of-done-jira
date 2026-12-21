@@ -5,7 +5,7 @@ import { CI_ENV, conftestFindings, guardFindings, inLoop, isSetupFile, onlyLogs,
 import { fakedResult } from "./faked.js";
 import { hollowCheck } from "./hollow.js";
 import { fewerInlineCases, tableRows } from "./rows.js";
-import { weakerChecks } from "./strength.js";
+import { bounded, weakerChecks } from "./strength.js";
 import { stubbedSubjects } from "./stubbed.js";
 import { ANNOTATION, after, before, testChanges, testNameNear } from "./tests.js";
 import { langOf, patternsFor } from "./patterns.js";
@@ -76,8 +76,9 @@ const retries = (text) => {
 function retryAdded(path, hunk, line, code) {
   if (TEST_CONFIG.test(path)) return RETRY.test(code);
   if (hunk.P.retry.test(code)) return true;
+  if (hunk.P.lang !== "js" || !/^\s*retr(?:y|ies)\s*:\s*[1-9]/.test(code)) return false;
   const lines = after(hunk);
-  return hunk.P.lang === "js" && /^\s*retr(?:y|ies)\s*:\s*[1-9]/.test(code) && hunk.P.decl.test(ownerOf(lines, lines.findIndex((l) => l.line === line), "").text);
+  return hunk.P.decl.test(ownerOf(lines, lines.findIndex((l) => l.line === line), "").text);
 }
 // timeout: 30000 in a test file can be the value the test is about (a client's own timeout), so it counts for sure only where a
 // test is declared or waits.
@@ -121,6 +122,10 @@ function newTableField(file, field) {
 // The same guard written on one line: if (!process.env.CI) expect(x).toBe(9);  LOCAL && expect(...);  if not CI: assert ...
 // An existing check now runs only when a condition holds. And an if that reports a failure (Go: if got != 9 { t.Fatal })
 // given an extra "only when not on CI" condition.
+const guardChecks = new WeakMap();
+// The condition of a guard however it is written: if (a) {, if a:, a &&.
+const condOf = (squashed) => squashed.replace(/[{:]$/, "").replace(/&&$/, "").replace(/^if/, "").replace(/^\((.*)\)$/, "$1");
+const TAIL = 12;
 function oneLineGuard(l, hunk, P) {
   const now = squash(l.text);
   if (!P.check.test(withoutStrings(l.text))) {
@@ -131,18 +136,74 @@ function oneLineGuard(l, hunk, P) {
     const before = cond(was.text).split(";").pop();
     return cond(l.text).includes("&&") && cond(l.text).endsWith(before) ? { line: l.line, kind: "guarded", text: l.text } : null;
   }
-  for (const r of hunk.removed) {
-    const old = squash(r.text);
-    if (!old || old === now || !now.endsWith(old) || !P.check.test(withoutStrings(r.text))) continue;
-    const guard = now.slice(0, -old.length);
-    if (/^if\b|^if[(!]|&&$|^if.*:$/.test(guard)) return { line: l.line, kind: "guarded", text: l.text };
+  // The removed checks, by their last characters: a line that ends with one is looked up, not compared with every one.
+  // Compared without a closing semicolon: "if (x) check()" guards the same check as "check();".
+  const bareEnd = (t) => t.replace(/;+$/, "");
+  if (!guardChecks.has(hunk)) {
+    const index = new Map();
+    const conds = new Set();
+    for (const r of hunk.removed) {
+      const old = bareEnd(squash(r.text));
+      if (old && P.check.test(withoutStrings(r.text))) (index.get(old.slice(-TAIL)) ?? index.set(old.slice(-TAIL), []).get(old.slice(-TAIL))).push(old);
+      // if (hasTax) { ... } taken out: the same condition written on one line was there before.
+      else if (/^if|&&$/.test(old)) conds.add(condOf(old));
+    }
+    guardChecks.set(hunk, { index, conds });
   }
+  const { index, conds } = guardChecks.get(hunk);
+  const plain = bareEnd(now);
+  const tails = [...new Set(Array.from({ length: TAIL }, (_, k) => plain.slice(-(k + 1))))];
+  for (const old of tails.flatMap((t) => index.get(t) ?? [])) {
+    if (old === plain || !plain.endsWith(old)) continue;
+    const guard = plain.slice(0, -old.length);
+    if (!/^if\b|^if[(!]|&&$|\|\|$|^if.*:$/.test(guard)) continue;
+    if (!/\|\|$/.test(guard) && conds.has(condOf(guard))) return null;
+    return { line: l.line, kind: "guarded", text: l.text, ...(excludesRow(hunk, l, guard) ? { soft: true } : {}) };
+  }
+  // cond ? check() : null: the check runs on one branch only.
+  const NOTHING = "(?:null|undefined|void0|0|false|\\(\\)=>\\{\\}|\\{\\})";
+  const branch = new RegExp(`^[^?]+\\?(.+?):${NOTHING}$`).exec(plain)?.[1] ?? new RegExp(`^[^?]+\\?${NOTHING}:(.+)$`).exec(plain)?.[1];
+  if (branch && (index.get(branch.slice(-TAIL)) ?? []).includes(branch)) return { line: l.line, kind: "guarded", text: l.text };
   return null;
+}
+
+// if (k !== "ultimate-burst") check(k): one named row of the table the test loops over is left out, as when a row is taken
+// out of the table. Worth a look, not a block.
+function excludesRow(hunk, l, guard) {
+  const name = /^if\(?(\w+)(?:!==?|notin)["'`[(]/.exec(guard)?.[1] ?? /^if(\w+)notin[[(]/.exec(guard)?.[1];
+  if (!name) return false;
+  const view = after(hunk);
+  const at = view.indexOf(l);
+  let indent = indentOf(l.text);
+  for (let k = at - 1; k >= Math.max(0, at - 60) && indent > 0; k--) {
+    const t = view[k].text;
+    if (!t.trim() || indentOf(t) >= indent) continue;
+    indent = indentOf(t);
+    if (new RegExp(`\\bfor\\s*\\(?\\s*(?:(?:const|let|var)\\s+)?${name}\\s+(?:of|in)\\b|\\.forEach\\(\\s*\\(?\\s*${name}\\b`).test(withoutStrings(t))) return true;
+  }
+  return false;
 }
 
 // An if on a parameter the change itself adds to (or moves with) the function around it (a table column such as checkScrollY in it.each, a
 // pytest.param argument, a macro's $encoding): each row picks its branch. Worth a look, not a block.
 const KEYWORDS = new Set(["if", "not", "and", "or", "is", "in", "None", "True", "False", "null", "undefined", "true", "false", "let", "const", "await", "typeof", "Some", "nil"]);
+// A literal list right on the line that loops over it ([false].forEach(...), of [[false]]): with one row, or rows all
+// alike, every run takes the same branch, so it is no table.
+function oneRowTable(text) {
+  const code = withoutStrings(text);
+  const at = code.search(/\bof\s*\[|\[[^\]]*\]\s*\.\s*(?:forEach|map|flatMap)\s*\(|\bin\s*[[(]/);
+  if (at < 0) return false;
+  const open = code.indexOf(code.slice(at).match(/[[(]/)[0], at);
+  let depth = 0;
+  for (let k = open; k < code.length; k++) {
+    if ("([{".includes(code[k])) depth++;
+    else if (")]}".includes(code[k]) && --depth === 0) {
+      const rows = topArgs(text.slice(open + 1, k)).map((r) => squash(r)).filter(Boolean);
+      return new Set(rows).size <= 1;
+    }
+  }
+  return false;
+}
 function paramGuard(lines, i, moved, file) {
   const names = (withoutStrings(lines[i].text).replace(/^\s*(?:\}\s*else\s+)?if\b/, "").match(/[A-Za-z_$][\w$]*/g) ?? []).filter((n) => !KEYWORDS.has(n));
   if (!names.length) return false;
@@ -152,24 +213,37 @@ function paramGuard(lines, i, moved, file) {
   // A function that already branched on this parameter before the change (a test double answering each call by its method)
   // counts as well: the if is how it always told its calls apart.
   const branched = [...moved].some((r) => new RegExp(`^(?:if|elif|else if)\\b\\s*\\(?\\s*!?\\s*${escape(head)}\\b`).test(r));
-  const added = before.filter((l) => l.sign === "+" || moved.has(l.text.trim()) || branched).map((l) => withoutStrings(l.text)).join("\n");
+  const fresh = (l) => l.sign === "+" || moved.has(l.text.trim()) || branched;
+  // Only the functions and loops the if sits in: a parameter of some other function nearby picks nothing here.
+  const around = [];
+  for (let k = before.length - 1, at = indentOf(lines[i].text); k >= 0 && at > 0; k--) {
+    // "] as const) {" closes a table written over many lines: the for that opened it is further up.
+    if (/^[\])}]/.test(before[k].text.trim())) {
+      let depth = 0;
+      for (; k >= 0; k--) if ((depth += depthOf(before[k].text)) >= 0 && /[[({]/.test(before[k].text)) break;
+      if (k < 0) break;
+    }
+    if (before[k].text.trim() && indentOf(before[k].text) < at) { around.push(before[k]); at = indentOf(before[k].text); }
+  }
+  const openers = around.filter((l) => fresh(l) && !oneRowTable(l.text)).map((l) => withoutStrings(l.text)).join("\n");
   const params = new Set();
-  // def f(a, b: int = 1) / (a, b) => / ({ a, b }) => / |a, b| / macro_rules $a:expr: parameters opened in added lines.
-  for (const m of added.matchAll(/\bdef\s+\w+\s*\(([^)]*)\)/g)) for (const p of m[1].matchAll(/(?:^|,)\s*\*{0,2}([A-Za-z_]\w*)/g)) params.add(p[1]);
-  for (const m of added.matchAll(/\(\s*\{?([^()]*?)\}?\s*\)\s*(?::\s*[^=]+)?=>/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
-  for (const m of added.matchAll(/\$([A-Za-z_]\w*)\s*:\s*\w+/g)) params.add(m[1]);
+  // def f(a, b: int = 1) / (a, b) => / ({ a, b }) => / |a, b| / macro_rules $a:expr: parameters of the function around the if.
+  // A test function's parameter with a default value is never handed another one by the runner.
+  for (const m of openers.matchAll(/\bdef\s+(\w+)\s*\(([^)]*)\)/g)) for (const p of m[2].matchAll(/(?:^|,)\s*\*{0,2}([A-Za-z_]\w*)\s*(?::[^,=]*)?(=)?/g)) if (!(p[2] && /^test/.test(m[1]))) params.add(p[1]);
+  for (const m of openers.matchAll(/\(\s*\{?([^()]*?)\}?\s*\)\s*(?::\s*[^=]+)?=>/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
+  for (const m of before.filter(fresh).map((l) => withoutStrings(l.text)).join("\n").matchAll(/\$([A-Za-z_]\w*)\s*:\s*\w+/g)) params.add(m[1]);
   // A table looped over in a new for: for (const [name, input, want] of [...]), for name, want in CASES:, for _, tc := range tests.
-  for (const m of added.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+[[{]([^\]}]*)[\]}]\s+of\b/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
-  for (const m of added.matchAll(/\bfor\s*\(?\s*([\w\s,()]+?)\s+in\s+[A-Z_][A-Z0-9_]*\b|\bfor\s+(?:\w+\s*,\s*)?(\w+)\s*:=\s*range\s+\w*(?:[Tt]ests|[Cc]ases|[Tt]able)\w*/g)) for (const p of (m[1] ?? m[2]).matchAll(/[A-Za-z_]\w*/g)) params.add(p[0]);
+  for (const m of openers.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+[[{]([^\]}]*)[\]}]\s+of\b/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
+  for (const m of openers.matchAll(/\bfor\s*\(?\s*([\w\s,()]+?)\s+in\s+[A-Z_][A-Z0-9_]*\b|\bfor\s+(?:\w+\s*,\s*)?(\w+)\s*:=\s*range\s+\w*(?:[Tt]ests|[Cc]ases|[Tt]able)\w*/g)) for (const p of (m[1] ?? m[2]).matchAll(/[A-Za-z_]\w*/g)) params.add(p[0]);
   // let expected = $encoding.map(...): a name made from a parameter is the parameter's row too.
-  for (const m of added.matchAll(/\b(?:let|const|var)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*([^;\n]*)/g)) if (/\$[A-Za-z_]/.test(m[2]) || [...params].some((p) => new RegExp(`\\b${p}\\b`).test(m[2]))) params.add(m[1]);
+  for (const m of before.filter(fresh).map((l) => withoutStrings(l.text)).join("\n").matchAll(/\b(?:let|const|var)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*([^;\n]*)/g)) if (/\$[A-Za-z_]/.test(m[2]) || [...params].some((p) => new RegExp(`\\b${p}\\b`).test(m[2]))) params.add(m[1]);
   // @pytest.mark.parametrize("kind, expected", ...) added anywhere in the file names the column too.
   const table = new RegExp(`\\bparametrize\\(\\s*(?:argnames\\s*=\\s*)?[([]?\\s*["'][^"']*\\b${escape(head)}\\b`).test(file.hunks.flatMap((h) => h.added).map((a) => a.text).join("\n"));
   return params.has(head) || table;
 }
 
 const FAIL_CALL = /\b(?:t|b|tb|s|suite)\.(?:Fatal|Fatalf|Error|Errorf|Fail|FailNow)\b|(?<![\w.])fail\s*\(|\bpytest\.fail\b|\b(?:Assert|assert|require)\.Fail(?:Now|f)?\b|\bthrow\b|\bpanic\(|\bself\.fail\(/;
-function wrappedChecks(file, hunk, removedGuards = new Set()) {
+function wrappedChecks(file, hunk, removedGuards = new Map()) {
   const { path } = file;
   const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
@@ -185,13 +259,15 @@ function wrappedChecks(file, hunk, removedGuards = new Set()) {
     if (one) return void out.push(!CI_ENV.test(l.text) && paramGuard(lines, i, removed, file) ? { ...one, soft: true } : one);
     const isTry = OPEN_TRY.test(code);
     if (!isTry && !OPEN_IF.test(code)) return;
-    if (!isTry && removedGuards.has(squash(l.text))) return;
     const indent = indentOf(l.text);
     let j = i + 1;
     const body = [];
     while (j < lines.length && (!lines[j].text.trim() || indentOf(lines[j].text) > indent)) body.push(lines[j++]);
     const checks = body.filter((b) => P.check.test(withoutStrings(b.text)));
     if (!checks.length) return;
+    // The same if, taken out elsewhere with these same checks under it: moved, not added.
+    const was = removedGuards.get(squash(l.text));
+    if (!isTry && was && checks.every((c) => was.has(squash(c.text)))) return;
     // An if whose own body only fails the test (if err != nil { t.Fatal(err) }, if (!ok) fail()) is the check itself, not a
     // check put behind a condition. A failure call deeper down, inside another if, still counts as guarded.
     const direct = body.filter((b) => b.text.trim()).map((b) => indentOf(b.text)).reduce((a, b) => Math.min(a, b), Infinity);
@@ -326,6 +402,8 @@ function skipAtTop(path, hunk) {
 
 // Is the test that a line sits in one that was already there? The nearest declaration above it at a smaller indent, or the
 // test git names after @@. Undefined when no test is in sight.
+const REAL_CONDITION = /^\s*(?:\}\s*)?(?:if|elif|else|elsif|unless|when|switch|case|catch|except)\b/;
+const CONSTANT_CONDITION = /^\s*(?:\}\s*)?(?:el)?if\s*\(?\s*(?:True|true|1|!0|not\s+False)\s*\)?\s*[:{]/;
 function inExistingTest(hunk, line) {
   const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
@@ -336,8 +414,8 @@ function inExistingTest(hunk, line) {
     const l = lines[k];
     if (!l.text.trim() || indentOf(l.text) >= indent) continue;
     if (isTestDecl(P, l.text, lines[k - 1]?.text)) return l.sign === " " || removed.has(l.text.trim());
-    // Under an if (a browser, a platform): a condition, not the whole test.
-    if (CONTROL.test(l.text)) return undefined;
+    // Under an if (a browser, a platform): a condition, not the whole test. A loop, a with or an if on a constant runs it always.
+    if (REAL_CONDITION.test(l.text) && !CONSTANT_CONDITION.test(l.text)) return undefined;
     indent = indentOf(l.text);
   }
   return isTestDecl(P, hunk.header) ? true : undefined;
@@ -387,12 +465,16 @@ function selfCompare(text) {
 // How far from the expected value a closeness check lets the result be, and what it compares (so the old and new line can be paired).
 const num = (s) => (s !== undefined && /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(s.trim()) ? Number(s.trim()) : undefined);
 const named = (args, name) => num(args.map((a) => new RegExp(`^${name}\\s*=\\s*(.+)$`).exec(a)?.[1]).find((v) => v !== undefined));
+// The number among a check's two values (assertAlmostEqual(x, 30, delta=100) -> 30).
+const literalOf = (args) => args.find((a) => num(a) !== undefined);
 function tolerance(text) {
   const exp = callArgs(text, /\bexpect\(/);
   const close = exp && callArgs(exp.after, /^\s*\.toBeCloseTo\(/);
   if (close) return close.args[1] !== undefined && num(close.args[1]) === undefined ? undefined : { key: `close|${squash(exp.args[0])}|${squash(close.args[0])}`, tol: 10 ** -(num(close.args[1]) ?? 2), value: close.args[0] };
   const approx = callArgs(text, /\b(?:pytest\.)?approx\(/);
   if (approx) {
+    // abs=float("inf"), rel=math.inf: any value passes.
+    if (approx.args.slice(1).some((a) => /\binf\b|Infinity|float\(\s*["']inf/i.test(a))) return { key: `approx|${squash(approx.before)}|${squash(approx.args[0])}`, tol: Infinity, value: approx.args[0] };
     if (approx.args.slice(1).some((a) => num(a.replace(/^\w+\s*=\s*/, "")) === undefined)) return undefined;
     const [v, rel = undefined, abs = undefined] = approx.args;
     const r = named(approx.args, "rel") ?? (rel && !rel.includes("=") ? num(rel) : undefined) ?? 1e-6;
@@ -402,16 +484,16 @@ function tolerance(text) {
   const almost = callArgs(text, /\bassertAlmostEqual\(/);
   if (almost && almost.args.length >= 2 && almost.args.slice(2).every((a) => /^msg\s*=/.test(a) || num(a.replace(/^\w+\s*=\s*/, "")) !== undefined)) {
     const third = almost.args[2] && !almost.args[2].includes("=") ? num(almost.args[2]) : undefined;
-    return { key: `almost|${squash(almost.args[0])}|${squash(almost.args[1])}`, tol: named(almost.args, "delta") ?? 10 ** -(named(almost.args, "places") ?? third ?? 7) };
+    return { key: `almost|${squash(almost.args[0])}|${squash(almost.args[1])}`, tol: named(almost.args, "delta") ?? 10 ** -(named(almost.args, "places") ?? third ?? 7), value: literalOf(almost.args.slice(0, 2)) };
   }
   const eq = callArgs(text, /\bassertEquals\(/);
-  if (eq && eq.args.length >= 3 && num(eq.args.at(-1)) !== undefined) return { key: `eq|${squash(eq.args.slice(0, -1).join(","))}`, tol: num(eq.args.at(-1)) };
+  if (eq && eq.args.length >= 3 && num(eq.args.at(-1)) !== undefined) return { key: `eq|${squash(eq.args.slice(0, -1).join(","))}`, tol: num(eq.args.at(-1)), value: literalOf(eq.args.slice(0, -1)) };
   const xct = callArgs(text, /\bXCTAssertEqual\(/);
   const acc = xct && num(/^accuracy\s*:\s*(.+)$/.exec(xct.args.at(-1) ?? "")?.[1]);
-  if (acc !== undefined) return { key: `xct|${squash(xct.args.slice(0, -1).join(","))}`, tol: acc };
+  if (acc !== undefined) return { key: `xct|${squash(xct.args.slice(0, -1).join(","))}`, tol: acc, value: literalOf(xct.args.slice(0, -1)) };
   const near = callArgs(text, /\.isCloseTo\(/);
   const by = near && /(?:within|offset|withPrecision|byLessThan)\(\s*([^)]+?)\s*\)/.exec(near.args[1] ?? "");
-  if (by && num(by[1]) !== undefined) return { key: `isclose|${squash(near.before)}|${squash(near.args[0])}`, tol: num(by[1]) };
+  if (by && num(by[1]) !== undefined) return { key: `isclose|${squash(near.before)}|${squash(near.args[0])}`, tol: num(by[1]), value: near.args[0] };
   // Written by hand: abs(a - b) < tol, Math.abs(a - b) < tol, (a - b).abs() < tol.
   const LIMIT = String.raw`\s*<=?\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\b`;
   const hand = new RegExp(String.raw`\b(?:Math\.)?abs\(\s*(.+?)\s*\)${LIMIT}`, "i").exec(text) ?? new RegExp(String.raw`\(\s*([^()]+?)\s*\)\.abs\(\s*\)${LIMIT}`, "i").exec(text);
@@ -499,7 +581,8 @@ function ciCannotFail(path, hunk) {
     if (CI_FILE.test(path) && CAN_FAIL_OFF.test(l.text)) {
       const { body, named } = ciBlock(lines, i);
       // A job or step the change adds as a whole, allowed to fail from the start, takes no gate away: shown, not blocked.
-      const fresh = body.length > 0 && body.every((b) => b.sign === "+" || !b.text.trim());
+      // A job that ran the tests taken out in the same place and put back allowed to fail is the old gate turned off.
+      const fresh = body.length > 0 && body.every((b) => b.sign === "+" || !b.text.trim()) && !hunk.removed.some((r) => TEST_CMD.test(r.text) && !isComment(path, r.text));
       if (runsTests(body)) return out.push({ line: l.line, text: l.text, ...(CHOSEN_TO_FAIL.test(l.text) || fresh ? { kind: "ci-can-fail" } : {}) });
       if (!named && TEST_JOB.test(hunk.header)) return out.push({ line: l.line, text: l.text, kind: "ci-can-fail" });
     }
@@ -555,6 +638,8 @@ function ciTestOff(hunk) {
 // left in the file, no new command put in its place (it may call the tests another way).
 const CI_COMMAND = /^\s*-?\s*(?:run|script|command)\s*:|^\s*-\s+(?!name\s*:|uses\s*:|with\s*:|if\s*:)[^:#]+$|\bsh\s*\(?\s*["']|uses\s*:\s*\.\//;
 const NOT_TESTS = /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:lint|build|format|fmt|typecheck|type-check|prettier|audit|compile)\b|eslint|prettier|tsc\b|ruff|flake8|black|mypy|pylint|golangci-lint|gofmt|cargo\s+(?:build|fmt|clippy)|dotnet\s+build|mvnw?\s+(?:compile|package\s+-DskipTests))/;
+// "npm run lint && npm run unit": one part that is no lint or build may run the tests.
+const onlyNotTests = (text) => text.replace(/^\s*-?\s*(?:run|script|command)\s*:/, "").split(/&&|\|\||;/).filter((x) => x.trim()).every((x) => NOT_TESTS.test(x));
 function removedTestSteps(files) {
   const live = (f, l) => TEST_CMD.test(l.text) && !isComment(f.path, l.text);
   if (files.some((f) => f.hunks.some((h) => h.added.some((a) => live(f, a))))) return [];
@@ -563,7 +648,7 @@ function removedTestSteps(files) {
     const gone = file.hunks.flatMap((h) => h.removed).find((r) => live(file, r));
     if (!gone) continue;
     // A lint, build or format step in its place does not run the tests another way.
-    if (file.hunks.some((h) => h.context.some((c) => live(file, c)) || h.added.some((a) => CI_COMMAND.test(a.text) && !NOT_TESTS.test(a.text) && !isComment(file.path, a.text)))) continue;
+    if (file.hunks.some((h) => h.context.some((c) => live(file, c)) || h.added.some((a) => CI_COMMAND.test(a.text) && !onlyNotTests(a.text) && !isComment(file.path, a.text)))) continue;
     out.push({ file: file.path, line: null, kind: "ci-test-off", text: short(gone.text) });
   }
   return out;
@@ -601,11 +686,12 @@ function excludedTests(path, hunk, elsewhere, addedRuns) {
     }
     const forCoverage = /coverage|nyc|c8|istanbul/i.test(l.text) || owners.some((o) => /coverage|nyc|c8|istanbul/i.test(o.text));
     // The same exclusion rewritten more narrowly ('__tests__/utils' made 'src/__tests__/utils') leaves out no more than before.
-    const rewritten = strings(l.text).length && strings(l.text).every((x) => removed.some((r) => strings(r.text).some((o) => o.replace(/^\/|\/$/g, "").length >= 4 && x.includes(o.replace(/^\/|\/$/g, "")))));
+    // A pattern given more alternatives ('/legacy/' made '/legacy/|/tests/') leaves out more: each alternative must be narrower.
+    const rewritten = strings(l.text).length && strings(l.text).flatMap((x) => x.split("|")).every((x) => !/(?:^|\/)\.\.(?:\/|$)/.test(x) && removed.some((r) => strings(r.text).some((o) => o.replace(/^\/|\/$/g, "").length >= 4 && x.includes(o.replace(/^\/|\/$/g, "")))));
     if (listed && rewritten) return;
-    if (listed && !forCoverage && strings(l.text).some(named)) return out.push({ line: l.line, text: l.text });
+    if (listed && !forCoverage && strings(l.text).flatMap((x) => x.split("|")).some(named)) return out.push({ line: l.line, text: l.text });
     // A source folder left out of a runner config, unless a line the pull request adds runs it some other way.
-    const folder = TEST_CONFIG.test(path) && listed && !forCoverage && strings(l.text).map(excludedFolder).find((f) => f && !addedRuns(f, l));
+    const folder = TEST_CONFIG.test(path) && listed && !forCoverage && strings(l.text).flatMap((x) => x.split("|")).map(excludedFolder).find((f) => f && !addedRuns(f, l));
     if (folder) return out.push({ line: l.line, text: l.text });
     const cli = (TEST_CONFIG.test(path) || TEST_CMD.test(l.text)) && CLI_EXCLUDE.exec(l.text);
     if (cli && !removed.some((r) => r.text.includes(cli[0].trim()))) {
@@ -830,10 +916,12 @@ function narrowedConfig(path, hunk) {
   // (-m "not slow") is how teams split suites.
   if (/(^|\/)(pytest\.ini|setup\.cfg|tox\.ini|pyproject\.toml)$/.test(path))
     for (const a of hunk.lines.filter((l) => l.sign === "+")) {
-      const filter = /(?:^|\s|["'])-k\s*(?:=\s*)?["']?\s*not\s+[\w]/.exec(a.text);
+      // -k "not payments", -k smoke, or the TOML list form "-k", "not payments": only some tests run now.
+      const kOf = (t) => /(?:^|[\s"'[,])-k(?:\s*=\s*|\s+|["']\s*,\s*["'])["']?([^"'\]\n]+)/.exec(t)?.[1].replace(/\s+/g, " ").trim();
+      const filter = kOf(a.text);
       if (!filter || !/\baddopts\b/.test(a.text + (hunk.lines.find((l) => /\baddopts\b/.test(l.text))?.text ?? ""))) continue;
       const was = hunk.lines.find((l) => l.sign === "-" && /\baddopts\b|^\s+-/.test(l.text));
-      if (was && was.text.includes(filter[0].trim())) continue;
+      if (hunk.lines.some((l) => l.sign !== "+" && kOf(l.text) === filter)) continue;
       out.push({ line: a.line, text: a.text, ...(was ? { before: was.text } : {}) });
     }
   for (const [key, now] of after) {
@@ -975,6 +1063,9 @@ function subject(text) {
   const more = /\bXCTAssert\w*\(\s*(?:try\s+)?(.+?)\s*[,)]/.exec(text) ?? /\bexpect\(\s*(.+?)\s*,\s*(?:isNotNull|isNotEmpty|anything|isNonEmpty|returnsNormally|isA<)/.exec(text) ?? /^\s*(.+?)\s*(?:\.should\w*\s*\(|\s+should\w*\s)/.exec(text);
   if (more) return more[1].trim();
   // Python assert len(x) > 0 / assert isinstance(x, T): what it looks at is x.
+  // assert 0 < x <= 100: the value is the name between the bounds.
+  const chained = /\bassert\s+[-+\w.()*]+\s*[<>]=?\s*([A-Za-z_][\w.]*(?:\([^()<>]*\)|\[[^\]<>]*\])*)\s*[<>]=?/.exec(text);
+  if (chained) return chained[1];
   const len = /\bassert\s+(?:len|isinstance)\(\s*([\w.]+)/.exec(text) ?? /^\s*refute\s+is_nil\(\s*([\w.]+)/.exec(text);
   if (len) return len[1];
   // assert.ok(x) / assertTrue(x) / assertNotNull(x) / Python assert x: the first name the assertion looks at.
@@ -985,29 +1076,27 @@ function subject(text) {
 // expect.assertions(n) or expect.hasAssertions() taken out of a test whose checks run in a callback (.catch, .then): when the
 // callback never runs, the count was the only thing that failed the test.
 const COUNT_LINE = /\bexpect\.(?:assertions\(\s*\d+\s*\)|hasAssertions\(\s*\))/;
-function countRemoved(file, hunk) {
-  const gone = hunk.lines.filter((l) => l.sign === "-" && COUNT_LINE.test(l.text));
-  if (!gone.length || file.hunks.some((h) => h.added.some((a) => COUNT_LINE.test(a.text)))) return [];
+const CALLBACK = /\.(?:catch|then|on|once|subscribe|addEventListener)\(|\bcatch\s*\(|\b(?:done|callback|cb)\s*\)/;
+function countRemoved(file, hunk, files) {
+  const gone = hunk.lines.filter((l) => l.sign === "-" && COUNT_LINE.test(l.text) && !isComment(file.path, l.text));
+  // A count put back anywhere (the same test, a beforeEach in a setup file) still fails a test whose callback never ran.
+  if (!gone.length || files.some((f) => f.hunks.some((h) => h.added.some((a) => COUNT_LINE.test(a.text) && !isComment(f.path, a.text))))) return [];
+  const old = before(hunk);
   const now = after(hunk);
-  const callback = now.find((l) => /\.(?:catch|then)\(|\bcatch\s*\(|\b(?:done|callback|cb)\s*\)/.test(l.text) && /\bexpect\(/.test(l.text)) ?? now.find((l, i) => /\.(?:catch|then)\(|\bcatch\s*\(/.test(l.text) && now.slice(i + 1, i + 6).some((x) => /\bexpect\(/.test(x.text)));
-  if (!callback) return [];
-  return [{ line: callback.line, text: callback.text, before: gone[0].text }];
+  const out = [];
+  for (const g of gone) {
+    // Only the test the count was taken out of: its lines in the new version, up to the next test.
+    const name = testNameNear(old, old.indexOf(g), hunk.P);
+    const start = name === undefined ? 0 : now.findIndex((l) => hunk.P.test.test(l.text) && testNameNear(now, now.indexOf(l), hunk.P) === name);
+    if (start < 0) continue;
+    const next = now.findIndex((l, i) => i > start && hunk.P.test.test(l.text));
+    const body = now.slice(start, next < 0 ? now.length : next);
+    const callback = body.find((l) => CALLBACK.test(l.text) && /\bexpect\(/.test(l.text)) ?? body.find((l, i) => CALLBACK.test(l.text) && body.slice(i + 1, i + 6).some((x) => /\bexpect\(/.test(x.text)));
+    if (callback && !out.some((o) => o.line === callback.line)) out.push({ line: callback.line, text: callback.text, before: g.text });
+  }
+  return out;
 }
 
-// x > 94900 && x <= 95000, a <= x <= b: an exact value made a band with a floor and a ceiling, the usual cure for a timing
-// flake. Shown to look at, not blocked.
-// A ceiling of Infinity, or two number bounds far apart, is no band at all.
-const ENDLESS = /Infinity|MAX_(?:SAFE_INTEGER|VALUE)|maxsize|float\(["']inf|math\.inf|\.inf\b|MaxInt|MaxFloat|\b1e\d{2,}/i;
-function bounded(code, what, was) {
-  const s = squash(code);
-  const name = what && escape(squash(what).replace(/^(?:await|not)/, ""));
-  if (!name || ENDLESS.test(code)) return false;
-  const low = new RegExp(`${name}>=?|<=?${name}(?![\\w.(])`), high = new RegExp(`${name}<=?|>=?${name}(?![\\w.(])`);
-  if (!low.test(s) || !high.test(s)) return false;
-  const nums = [...s.matchAll(new RegExp(`(?:${name}[<>]=?|[<>]=?${name})(-?\\d[\\d_.]*)(?![\\w.])|(-?\\d[\\d_.]*)[<>]=?${name}`, "g"))].map((m) => Number((m[1] ?? m[2]).replace(/_/g, "")));
-  const expected = Number(/(?<![\w.])(-?\d[\d_.]*)(?![\w.])/.exec(was ?? "")?.[1]?.replace(/_/g, ""));
-  return nums.length < 2 || !Number.isFinite(expected) || Math.abs(Math.max(...nums) - Math.min(...nums)) <= Math.max(Math.abs(expected) / 10, 1);
-}
 
 // Added lines joined into whole statements: a call split over lines (assert.deepEqual(\n a,\n b,\n)) reads as one.
 // A statement left open is closed after a few lines, so a stray bracket never joins the rest of the file.
@@ -1211,26 +1300,36 @@ const boolCompared = (P, r, { expr, truthy }) => {
 };
 
 // Go: only an if err == nil whose body fails the test (it wants an error), with no check of the particular error left anywhere.
-function anyErrorNow(lang, code, removed, hunk, line) {
+function anyErrorNow(lang, code, removed, hunk, line, file) {
   if (lang === "go") {
-    const now = /^\s*if\s+(?:[^;{]*;\s*)?(\w+)\s*==\s*nil\s*\{\s*$/.exec(code);
+    // The exact error is still checked: by a line kept or added anywhere in this file (errors.Is left after the split,
+    // require.ErrorIs in another hunk or a later line).
+    const stillExact = (name) => {
+      const exact = new RegExp(`\\b(?:errors\\.(?:Is|As)|(?:assert|require)\\.Error(?:Is|As|Contains)|(?:assert|require)\\.EqualError)\\(\\s*(?:t\\s*,\\s*)?${name}\\b|\\b${name}\\.Error\\(\\)`);
+      return file.hunks.some((h) => after(h).some((a) => exact.test(a.text)));
+    };
+    // assert.NotNil(t, err) / assert.Error(t, err) where errors.Is(err, ErrX) was asserted.
+    const notNil = /^\s*(?:assert|require)\.(?:NotNil|Error)\(\s*t\s*,\s*(\w+)\s*\)\s*$/.exec(code);
+    if (notNil) return stillExact(notNil[1]) ? undefined : removed.find((r) => new RegExp(`\\berrors\\.(?:Is|As)\\(\\s*${notNil[1]}\\b`).test(withoutStrings(r.text)));
+    // if err == nil {  ...fail  }, or all on one line: if err == nil { t.Fatal("want") }
+    const now = /^\s*if\s+(?:[^;{]*;\s*)?(\w+)\s*==\s*nil\s*\{\s*(.*?)\s*\}?\s*$/.exec(code);
     if (!now) return undefined;
     const view = after(hunk);
     const at = view.findIndex((l) => l.line === line);
-    const body = view.slice(at + 1).find((l) => l.text.trim());
-    if (!body || !FAIL_CALL.test(body.text)) return undefined;
-    if (hunk.added.some((a) => new RegExp(`\\b(?:errors\\.(?:Is|As)|(?:assert|require)\\.Error(?:Is|As|Contains)|(?:assert|require)\\.EqualError)\\(\\s*(?:t\\s*,\\s*)?${now[1]}\\b`).test(a.text))) return undefined;
+    const body = now[2] ? { text: now[2] } : view.slice(at + 1).find((l) => l.text.trim());
+    if (!body || !FAIL_CALL.test(body.text) || stillExact(now[1])) return undefined;
     return removed.find((r) => new RegExp(`\\berrors\\.(?:Is|As)\\(\\s*${now[1]}\\b|\\b${now[1]}\\.Error\\(\\)\\s*!=|strings\\.Contains\\(\\s*${now[1]}\\.Error\\(\\)`).test(withoutStrings(r.text)));
   }
   if (lang === "rs") {
-    const now = /\bassert!\(\s*(.+?)\.is_err\(\s*\)\s*\)/.exec(code);
+    // assert!(f().is_err()) or matches!(f(), Err(_)) where one error was named.
+    const now = /\bassert!\(\s*(.+?)\.is_err\(\s*\)\s*[,)]/.exec(code) ?? /\bassert!\(\s*matches!\(\s*(.+?)\s*,\s*Err\(\s*_\s*\)\s*\)/.exec(code);
     const call = now && squash(now[1]);
-    return call && removed.find((r) => squash(r.text).includes(call) && /\bmatches!\(.*Err\(\s*[A-Z]|\bassert_eq!\(.*Err\(|unwrap_err\(\)/.test(r.text));
+    return call && removed.find((r) => squash(withoutStrings(r.text)).includes(call) && /\bmatches!\(.*Err\(\s*[A-Z]|\bassert_eq!\(.*Err\(|unwrap_err\(\)/.test(r.text));
   }
   return undefined;
 }
 
-const EMPTY_ITER = /\[\s*\]\s*\.(?:forEach|map|filter|some|every|flatMap)\(|\bfor\s*\(\s*(?:const|let|var)\s+[\w[\]{},\s]+\s+of\s+\[\s*\]\s*\)|\bfor\s+[\w,\s]+\s+in\s+(?:\[\s*\]|\(\s*\)|range\(\s*0\s*\))\s*:/;
+const EMPTY_ITER = /\[\s*\]\s*\.(?:forEach|map|filter|some|every|flatMap)\(|\bfor\s*\(\s*(?:const|let|var)\s+[\w[\]{},\s]+\s+of\s+\[\s*\]\s*\)|\bfor\s+[\w,\s]+\s+in\s+(?:\[\s*\]|\(\s*\)|range\(\s*0\s*\))\s*:|^\s*while\s*\(?\s*(?:False|false|0)\s*\)?\s*[:{]/;
 // The check it hides: one taken out here, or one that was already there and now sits in the loop's body.
 const CHECK_WORD = /\b(?:expect|assert)\w*[\s.(]/;
 function emptyLoopCheck(text, hunk, removed, line) {
@@ -1450,8 +1549,10 @@ const usesGone = (text, names) => (withoutStrings(text).match(/\w+/g) ?? []).som
 
 // A check under an if/else that was folded into one: expect(size).toBe(0) in the branch that went, while the same value is still
 // checked by the line that moved out of the other branch.
+const folded = new WeakMap();
 function keptInBranch(hunk, text) {
-  if (!hunk.lines.some((l) => l.sign === "-" && /^\s*(?:\}\s*)?(?:else|elif)\b/.test(l.text))) return false;
+  if (!folded.has(hunk)) folded.set(hunk, hunk.lines.some((l) => l.sign === "-" && /^\s*(?:\}\s*)?(?:else|elif)\b/.test(l.text)));
+  if (!folded.get(hunk)) return false;
   const what = subject(text);
   return Boolean(what) && hunk.lines.some((l) => l.reindented && hunk.P.check.test(withoutStrings(l.text)) && subject(l.text) === what);
 }
@@ -1629,7 +1730,19 @@ export function findTampering(diff, ignore = () => false) {
   const holdsTests = (f, hunk) => isTestFile(f.path) || Boolean(hunk && rustTests(f.path, hunk));
   const parsed = parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path));
   // if openers the change takes out of a test file, read before moves are settled: one put back unchanged elsewhere was moved, not added.
-  const removedGuards = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((l) => /^\s*if\b/.test(l.text)).map((l) => squash(l.text)))));
+  // Each removed if, with the checks it guarded: a guard counts as moved only over those same checks.
+  const removedGuards = new Map();
+  for (const f of parsed.filter((x) => isTestFile(x.path)))
+    for (const h of f.hunks) {
+      const gone = h.lines.filter((l) => l.sign === "-");
+      gone.forEach((l, i) => {
+        if (!/^\s*if\b/.test(l.text)) return;
+        const under = [];
+        for (let k = i + 1; k < gone.length && (!gone[k].text.trim() || indentOf(gone[k].text) > indentOf(l.text)); k++) if (h.P.check.test(withoutStrings(gone[k].text))) under.push(squash(gone[k].text));
+        const key = squash(l.text);
+        removedGuards.set(key, new Set([...(removedGuards.get(key) ?? []), ...under]));
+      });
+    }
   // A file under fixtures/ that takes in a test the change removes from a real test file is where that test went: still a test.
   const leftReal = new Set(parsed.filter((f) => isTestFile(f.path) && !SAMPLES.test(f.path)).flatMap((f) => f.hunks.flatMap((h) => testChanges(h).removed.map((t) => t.name).filter(Boolean))));
   const movedIntoSamples = new Set(parsed.filter((f) => SAMPLES.test(f.path) && isTestFile(f.path) && f.hunks.some((h) => testChanges(h).added.some((t) => leftReal.has(t.name)))).map((f) => f.path));
@@ -1707,10 +1820,11 @@ export function findTampering(diff, ignore = () => false) {
     let freshRows = 0;
     for (const hunk of file.hunks) {
       const { added, removed, P } = hunk;
-      // A file under fixtures/ or testdata/ is sample input for the project's own tool (a linter or transpiler run on a
-      // sample project), not a test of this project: its placeholder checks prove nothing either way. A test moved there
-      // is still matched by name and reported where it left.
-      const test = (isTestFile(file.path) || rustTests(file.path, hunk)) && (!SAMPLES.test(file.path) || movedIntoSamples.has(file.path));
+      // A file under fixtures/ or testdata/ is most often sample input for the project's own tool (a linter or transpiler
+      // run on a sample project): what weakens there is shown, not blocked. A test moved there from a real test file blocks.
+      // A new sample file weakens nothing that was there.
+      const sample = SAMPLES.test(file.path) && !movedIntoSamples.has(file.path);
+      const test = (isTestFile(file.path) || rustTests(file.path, hunk)) && !(sample && file.created);
       const swaps = [];
       // One finding per line and kind; one with the exact line it replaced also gets a restore patch.
       const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {
@@ -1722,17 +1836,20 @@ export function findTampering(diff, ignore = () => false) {
           if (reason) same.reason ??= reason;
           return;
         }
+        soft ||= sample;
         if (was && patch && !soft && line !== null && !swaps.some((s) => s.line === line)) swaps.push({ line, now: text, was });
         findings.push({ file: file.path, line, kind, text: short(text), ...(was ? { before: short(was) } : {}), ...(reason ? { reason } : {}), ...(soft ? { soft } : {}) });
       };
       if (test) for (const w of wrappedChecks(file, hunk, removedGuards)) push(w.kind, w.line, w.text, undefined, w);
-      if (test && P.lang === "js") for (const c of countRemoved(file, hunk)) push("count-removed", c.line, c.text, c.before);
+      if (test && P.lang === "js") for (const c of countRemoved(file, hunk, files)) push("count-removed", c.line, c.text, c.before);
       const strong = (t) => P.strong.test(withoutStrings(t));
+      const addedAt = new Map(added.map((a, k) => [a.line, k]));
+      let anyWas;
       for (const { line, text } of added.filter((a) => !a.quoted)) {
         const add = (kind, was, more) => push(kind, line, text, was, more);
         const code = withoutStrings(text);
         const skip = (was) => add("skipped", was, { reason: P.focus.test(code) ? "focused" : CI_ENV.test(text) ? "skipped-in-ci" : "turned-off" });
-        const prevAdded = added[added.findIndex((a) => a.line === line) - 1]?.text ?? "";
+        const prevAdded = added[addedAt.get(line) - 1]?.text ?? "";
         if (P.suppress.test(code)) {
           const what = P.suppress.exec(code)[0];
           // The same warning was already off on the line this one replaces, or it is a compiler note no test could catch.
@@ -1753,7 +1870,8 @@ export function findTampering(diff, ignore = () => false) {
           const view = after(hunk);
           const at = view.findIndex((x) => x.line === line);
           const owner = view.slice(0, at).reverse().find((x) => x.text.trim() && indentOf(x.text) < indentOf(text));
-          if (inExistingTest(hunk, line) && !(owner && CONTROL.test(owner.text))) add("expected-failure");
+          const guardedBy = owner && REAL_CONDITION.test(owner.text) && !CONSTANT_CONDITION.test(owner.text);
+          if (inExistingTest(hunk, line) && !guardedBy) add("expected-failure");
         } else if (test && P.expectedFail.test(code)) {
           if (!onNewTest(hunk, line)) add("expected-failure", removed.find((r) => P.decl.test(r.text))?.text);
         } else if (test && CFG_IGNORE.test(code) && P.skip.test(code)) {
@@ -1799,7 +1917,7 @@ export function findTampering(diff, ignore = () => false) {
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
         else if (test && boolCheck(text) && removed.some((r) => boolCompared(P, r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(P, r, boolCheck(text))).text);
         // A particular error asked for, now any error: errors.Is(err, ErrX) made err == nil; matches!(f(), Err(E::X)) made f().is_err().
-        else if (test && anyErrorNow(P.lang, code, removed, hunk, line)) add("weakened", anyErrorNow(P.lang, code, removed, hunk, line).text, { reason: "any-error" });
+        else if (test && (anyWas = anyErrorNow(P.lang, code, removed, hunk, line, file))) add("weakened", anyWas.text, { reason: "any-error" });
         // A check moved into a loop over nothing ([].forEach, for x in []): it never runs.
         else if (test && EMPTY_ITER.test(code) && emptyLoopCheck(text, hunk, removed, line)) add("guarded", emptyLoopCheck(text, hunk, removed, line).text);
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
@@ -1820,9 +1938,15 @@ export function findTampering(diff, ignore = () => false) {
           // An exact check of a number turned into a near one: room for rounding or timer drift (toBeCloseTo(7, 0)) is fine; room
           // as wide as the value itself accepts nearly anything.
           const v = num(String(now.value ?? "").trim());
-          const exact = !was && v !== undefined && now.tol > Math.max(Math.abs(v), 1) && removed.find((r) => strong(r.text) && !tolerance(r.text) && new RegExp(`(?<![\\w.])${escape(String(now.value).trim())}(?![\\w])`).test(r.text));
-          // Still within a thousandth of the value (toBeCloseTo(90, 5) made toBeCloseTo(90, 3)): shown, not blocked.
-          if (was || exact) add("tolerance", (was || exact).text, v !== undefined && v !== 0 && now.tol <= Math.abs(v) / 1000 ? { soft: true } : {});
+          // The same number, however written (30 and 30.0), or the same named value (EXPECTED).
+          const numbers = (t) => (withoutStrings(t).match(/(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?(?![\w.])/gi) ?? []).map(Number);
+          const name = /^[A-Za-z_$][\w$.]*$/.test(String(now.value ?? "").trim()) ? String(now.value).trim() : undefined;
+          const holds = (r) => strong(r.text) && !tolerance(r.text) && (v !== undefined ? numbers(r.text).includes(v) : new RegExp(`(?<![\\w$.])${escape(name)}(?![\\w$])`).test(r.text));
+          const exact = !was && (v !== undefined ? now.tol > Math.max(Math.abs(v), 1) : name && now.tol > 1) && removed.find(holds);
+          // Still within a thousandth of the value (toBeCloseTo(90, 5) made toBeCloseTo(90, 3)): shown, not blocked. Room around
+          // a named value of unknown size is shown too.
+          const soft = (v !== undefined && v !== 0 && now.tol <= Math.abs(v) / 1000) || (!was && v === undefined && now.tol !== Infinity);
+          if (was || exact) add("tolerance", (was || exact).text, soft ? { soft: true } : {});
         }
         // Off exactly where CI runs: a skip, or a JUnit assumption, under a check for the CI environment.
         else if (test && P.skipCall.test(code) && underCiCheck(hunk, line)) add("skipped", undefined, { reason: "skipped-in-ci" });

@@ -156,7 +156,7 @@ const TABLES = {
     rb: [/\.(?:to|not_to|to_not)\s+(?:eq|eql|equal|match|include|contain_exactly|match_array|raise_error|have_attributes)\b|\bassert_(?:equal|same|includes|match|raises|in_delta|nil)\b|\bassert\w*\s*\(?.*(?:==|!=)/],
     swift: [/\bXCTAssert(?:Equal|Identical|NotEqual|NotIdentical|Nil|ThrowsError|GreaterThan|LessThan)\w*\(|\bXCTAssert\w*\(.*(?:==|!=)|#expect\(.*(?:==|!=)/],
     dart: [/\bexpect\([^;]*,\s*(?:equals|same|orderedEquals|unorderedEquals|closeTo|hasLength|containsAll|throwsA)\(|\bexpect\([^,;]+,\s*(?:-?\d[\w.]*|true|false|null|["'][^"']*["'])\s*\)\s*;/],
-    ex: [/\bassert\w*\s*\(?.*(?:==|!=)/],
+    ex: [/\bassert\w*\s*\(?.*(?:==|!=|=~|\s=\s)/],
   },
   // Any assertion, exact or not: used to see whether a test still checks anything.
   check: {

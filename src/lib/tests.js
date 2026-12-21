@@ -97,8 +97,15 @@ export function testsIn(lines, P) {
   return out;
 }
 
-export const before = (hunk) => hunk.lines.filter((l) => l.sign !== "+");
-export const after = (hunk) => hunk.lines.filter((l) => l.sign !== "-");
+// Each side of a hunk is read by many rules: worked out once per list of lines (a rule that settles lines puts in a new list).
+const sides = new WeakMap();
+const side = (hunk, drop) => {
+  let seen = sides.get(hunk.lines);
+  if (!seen) sides.set(hunk.lines, (seen = {}));
+  return (seen[drop] ??= Object.freeze(hunk.lines.filter((l) => l.sign !== drop)));
+};
+export const before = (hunk) => side(hunk, "+");
+export const after = (hunk) => side(hunk, "-");
 
 /** Tests a hunk takes out and puts in. One on both sides under the same name was edited, not removed. */
 export function testChanges(hunk) {
@@ -126,7 +133,9 @@ export function testNameNear(view, i, P) {
   };
   if (i < 0) return undefined;
   if (P.test.test(view[i].text)) return nameOf(i);
-  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text)) return nameOf(k);
+  // A decorator or annotation (@pytest.mark.skip, #[ignore]) belongs to the test right below it, at its own indent; a line inside
+  // a test body sits deeper than the next test's opener and belongs to the test above.
+  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text) && indentOf(view[k].text) >= indentOf(view[i].text)) return nameOf(k);
   for (let k = i - 1; k >= Math.max(0, i - 60); k--) if (P.test.test(view[k].text) && indentOf(view[k].text) < indentOf(view[i].text)) return nameOf(k);
   return undefined;
 }

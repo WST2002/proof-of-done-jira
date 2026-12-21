@@ -31,6 +31,9 @@ function condition(expr, P) {
   const py = P.lang === "py";
   const parts = /^(.*?)\s*(===|!==|==|!=|>=|<=|(?<![=-])>|<)\s*(.*)$/s.exec(e);
   if (py) {
+    // lo < x <= hi: a range on x.
+    const chain = /^(.+?)\s*(?:<=?|>=?)\s*([A-Za-z_][\w.]*(?:\([^()<>]*\)|\[[^\]<>]*\])*)\s*(?:<=?|>=?)\s*(.+)$/s.exec(e);
+    if (chain && !/[<>]/.test(chain[1]) && !/[<>]/.test(chain[3])) return { level: RANGE, subjects: subjectsOf(chain[2]), expected: `${chain[1]} ${chain[3]}` };
     const inn = /^(.+?)\s+(not\s+)?in\s+(.+)$/s.exec(e);
     // x not in y says something is absent: another claim than any value check, never a looser one.
     if (inn && !/["'].*\bin\b.*["']/.test(inn[1])) return { level: PART, subjects: subjectsOf(inn[3]), expected: inn[1], ...(inn[2] ? { absent: true } : {}) };
@@ -251,7 +254,7 @@ const bare = (s) => squash(s ?? "").replace(/^expect\.\w+\((.*)\)$/, "$1");
 const literals = (text) => [...String(text).matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
 
 // A count of items where the old line named the items: toEqual([a, b]) written as toHaveLength(2) lets any two items pass.
-const SIZE_ONLY = /\.(?:toHaveLength|hasSize|have\.length|shouldHaveSize)\(|\bHaveLen\(|\b(?:assert|require)\.Len\(|\bhasLength\(|\bassertCount\(|\.(?:length|size|Length|Count)\b\)?\s*\)?\.?\s*(?:toBe|toEqual|isEqualTo)\(|\blen\([^)]*\)\s*==|\.(?:len|size|count|length)\(\s*\)\s*[,)]|\bAssert\.(?:AreEqual|Equal)\(\s*\d+\s*,\s*[\w.]+\.(?:Count|Length)\b/;
+const SIZE_ONLY = /\b(?:assert\.(?:equal|strictEqual)|assertEqual|assertEquals|assert_eq!?)\(\s*(?:len\()?[\w.]+(?:\.(?:length|size)|\))?\s*,\s*\d+\s*\)|\bassert(?:\.(?:equal|strictEqual)|Equal|Equals)\(\s*[\w.]+\.(?:length|size)\b|\.(?:toHaveLength|hasSize|have\.length|shouldHaveSize)\(|\bHaveLen\(|\b(?:assert|require)\.Len\(|\bhasLength\(|\bassertCount\(|\.(?:length|size|Length|Count)\b\)?\s*\)?\.?\s*(?:toBe|toEqual|isEqualTo)\(|\blen\([^)]*\)\s*==|\.(?:len|size|count|length)\(\s*\)\s*[,)]|\bAssert\.(?:AreEqual|Equal)\(\s*\d+\s*,\s*[\w.]+\.(?:Count|Length)\b/;
 const ITEMS = /^\s*(?:\[\s*[^\]\s]|\{\s*[^}\s]|vec!\[\s*[^\]\s]|\[\][\w.*]+\{\s*[^}\s]|(?:listOf|arrayOf|setOf|mapOf|List\.of|Set\.of|Map\.of|Arrays\.asList)\(\s*[^)\s])/;
 const NAMES_ITEMS = /\.(?:containsExactly\w*|containsOnly|contain_exactly|match_array)\(\s*[^)\s]|\b(?:ConsistOf|HaveExactElements|ElementsMatch)\(\s*[^)\s]|\bcontain_exactly\s*\(?\s*\S/;
 const onlySize = (o, n) => SIZE_ONLY.test(n.text) && !SIZE_ONLY.test(o.text) && ([String(o.check.expected ?? ""), ...o.check.subjects].some((x) => ITEMS.test(x)) || NAMES_ITEMS.test(o.text));
@@ -265,12 +268,26 @@ export function weakerChecks(path, hunk) {
   // An old check that is still made at full strength somewhere in the hunk was rewritten, not lost.
   const errors = was.filter((o) => o.check.error && !now.some((n) => n.check.error >= o.check.error && sameSubject(n.check, o.check)));
   // The same expected text checked exactly by a new line (cmd[i] == "wf-a.{cc}" rewritten as flags(cmd, "--job-name") == ["wf-a.{cc}"]).
+  const leads = (o) => o.check.subjects.map((x) => /^[A-Za-z_$][\w$]*/.exec(x)?.[0] ?? x);
+  const wanted = new Map();
   const expectedKept = (o, n) => {
-    const raw = String(o.check.expected ?? "");
-    const want = (literals(raw).length ? literals(raw) : [raw.trim()]).filter((x) => x.length >= 3 && !/^(?:-?\d[\d._]*|true|false|True|False|None|null|nil)$/.test(x));
+    if (!wanted.has(o)) {
+      const raw = String(o.check.expected ?? "");
+      const want = (literals(raw).length ? literals(raw) : [raw.trim()]).filter((x) => x.length >= 3 && !/^(?:-?\d[\d._]*|true|false|True|False|None|null|nil)$/.test(x));
+      wanted.set(o, { want, looks: leads(o).map((x) => new RegExp(`(?<![\\w$])${escape(x)}(?![\\w$])`)) });
+    }
+    const { want, looks } = wanted.get(o);
     // The new line must still look at the old value (flags(cmd, ...) for cmd[...]), not only repeat the expected text.
-    const looks = o.check.subjects.some((x) => new RegExp(`(?<![\\w$])${escape(/^[A-Za-z_$][\w$]*/.exec(x)?.[0] ?? x)}(?![\\w$])`).test(n.text));
-    return n.check.level >= o.check.level && looks && want.length > 0 && want.every((x) => n.text.includes(x));
+    return n.check.level >= o.check.level && want.length > 0 && looks.some((r) => r.test(n.text)) && want.every((x) => n.text.includes(x));
+  };
+  // Every way an old check can be kept needs the new line to name the old value's leading name: index the new lines by
+  // the names in them, so a long rewrite compares each old check only with the new lines that could keep it.
+  const byName = new Map();
+  for (const n of now) for (const w of new Set(n.text.match(/[A-Za-z_$][\w$]*/g) ?? [])) (byName.get(w) ?? byName.set(w, []).get(w)).push(n);
+  const near = (o) => {
+    const ls = leads(o);
+    if (!ls.length || ls.some((x) => !/^[A-Za-z_$][\w$]*$/.test(x))) return now;
+    return [...new Set(ls.flatMap((x) => byName.get(x) ?? []))];
   };
   // assertIn("user", x) written as assert {"user", "link"} <= x.keys(): an added assert line naming the value and every expected text.
   const plusLines = hunk.lines.filter((l) => l.sign === "+").map((l) => l.text);
@@ -279,7 +296,7 @@ export function weakerChecks(path, hunk) {
     const want = literals(o.check.expected ?? "").filter(Boolean);
     return want.length > 0 && plusLines.some((t) => /\bassert\b/.test(t) && /<=|>=|\bissubset\b|\bissuperset\b|\ball\(/.test(t) && o.check.subjects.some((x) => t.includes(x)) && want.every((w) => t.includes(`"${w}"`) || t.includes(`'${w}'`)));
   };
-  const values = was.filter((o) => o.check.level && !containsKept(o) && !now.some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check) && !onlySize(o, n)) || keepsField(o.check, n.check) || expectedKept(o, n)));
+  const values = was.filter((o) => o.check.level && !containsKept(o) && !near(o).some((n) => (n.check.level >= o.check.level && sameSubject(n.check, o.check) && !onlySize(o, n)) || keepsField(o.check, n.check) || expectedKept(o, n)));
   for (const n of now) {
     if (n.check.error) {
       const o = errors.find((x) => x.check.error > n.check.error && sameSubject(x.check, n.check));
@@ -289,7 +306,9 @@ export function weakerChecks(path, hunk) {
     // "Nothing" that became a value is another result, not a looser check of the same one.
     const o = values.find((x) => sameSubject(x.check, n.check) && !(n.check.level === PART && /^(?:["'`]{2}|\[\]|\{\}|null|undefined|None|0)$/.test(squash(x.check.expected))) && !(n.check.truthy && /^(?:False|false|None|null|nil|0)$/.test(squash(x.check.expected))) && (x.check.level === EXACT ? n.check.level < EXACT : x.check.level === PART && n.check.level === EXISTS));
     // In the same test it is a looser check; in a test written anew it is shown, not blocked.
-    const sized = !o && values.find((x) => sameSubject(x.check, n.check) && onlySize(x, n));
+    // The items still checked one by one (toContain each, arrayContaining) beside the new count: nothing was lost.
+    const itemsKept = (x) => now.some((m) => m !== n && m.check.level >= PART && !SIZE_ONLY.test(m.text) && sameSubject(m.check, x.check));
+    const sized = !o && values.find((x) => sameSubject(x.check, n.check) && onlySize(x, n) && !itemsKept(x));
     const nameAt = (view, line) => testNameNear(view, view.indexOf(line), hunk.P);
     if (sized) report(n, sized, { reason: "partial", ...(nameAt(before(hunk), sized.lines[0]) === nameAt(after(hunk), n.lines[0]) ? {} : { soft: true }) });
     else if (o) {
@@ -299,8 +318,40 @@ export function weakerChecks(path, hunk) {
       // Playwright's toContainText with the whole text ignores no more than space around it.
       if (same && /\.toContainText\(/.test(n.text)) continue;
       // x not in y in place of an exact check on y: another claim, shown to look at, not blocked.
+      // A narrow band around the old value (lo < x <= hi) is the usual cure for a timing flake: shown, not blocked.
+      if (n.check.level === RANGE && bounded(n.text, n.check.subjects[0], o.text)) { report(n, o, { soft: true }); continue; }
       report(n, o, n.check.absent ? { reason: "partial", soft: true } : n.check.level === PART && (parts > 1 || same) ? { reason: "partial", soft: true } : n.check.level === PART ? { reason: "partial" } : {});
     } else if (was.length === 1 && now.length === 1 && values.length === 1 && values[0].check.level === EXACT && n.check.level === EXISTS && !(n.check.truthy && /^(?:False|false|None|null|nil|0)$/.test(squash(values[0].check.expected)))) report(n, values[0], { reason: "other-subject", soft: true });
   }
   return out;
+}
+
+// x > 94900 && x <= 95000, a <= x <= b: an exact value made a band with a floor and a ceiling, the usual cure for a timing
+// flake. Shown to look at, not blocked.
+// A ceiling of Infinity, or two number bounds far apart, is no band at all.
+const ENDLESS = /Infinity|MAX_(?:SAFE_INTEGER|VALUE)|maxsize|float\(["']inf|math\.inf|\.inf\b|MaxInt|MaxFloat|\b1e\d{2,}/i;
+export function bounded(code, what, was) {
+  const name = what && squash(what).replace(/^(?:await|not)/, "");
+  if (!name || ENDLESS.test(code) || /\|\||\bor\b/.test(code)) return false;
+  const inner = (callArgs(code, /\b(?:assert\w*(?:\.\w+)?|expect)\(/)?.args[0] ?? code.replace(/^\s*assert\s+/, "")).trim();
+  // The bounds: the other side of each comparison with the value, joined by && / and, or chained (lo <= x <= hi).
+  const bounds = [];
+  for (const part of inner.split(/&&|\band\b/)) {
+    const sides = part.split(/<=|>=|<|>/).map((x) => x.trim());
+    if (sides.length < 2 || sides.length > 3) return false;
+    const at = sides.findIndex((x) => squash(x) === name);
+    if (at < 0) return false;
+    bounds.push(...sides.filter((_, k) => k !== at));
+  }
+  if (bounds.length !== 2) return false;
+  const NUM = /^-?\d[\d_]*(?:\.\d+)?$/;
+  if (bounds.every((b) => NUM.test(b))) {
+    const [lo, hi] = bounds.map((b) => Number(b.replace(/_/g, ""))).sort((a, b) => a - b);
+    // The old expected number is the last one on its line (results[0] == 95000), not an index.
+    const expected = Number([...(was ?? "").matchAll(/(?<![\w.[])(-?\d[\d_]*(?:\.\d+)?)(?![\w.\]])/g)].pop()?.[1]?.replace(/_/g, ""));
+    return !Number.isFinite(expected) || (hi - lo <= Math.max(Math.abs(expected) / 10, 1) && expected >= lo && expected <= hi);
+  }
+  // A bare name (MIN, MAX), a power or a hex number as a bound may be anything: only values worked out at run time
+  // (Math.min(before, after)) or a plain number beside one count.
+  return bounds.every((b) => NUM.test(b) || (/[(.]/.test(b) && !/\*\*|0x|\de\d|<</i.test(b)));
 }

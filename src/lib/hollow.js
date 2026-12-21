@@ -72,14 +72,25 @@ function emptyLoop(text, removed) {
   return was && { kind: "always-passes", reason: "empty-loop", was };
 }
 
+// The lines that name a word, found through an index built once per list of lines.
+const named = new WeakMap();
+function linesNaming(lines, word) {
+  if (!named.has(lines)) {
+    const index = new Map();
+    for (const l of lines) for (const w of new Set(l.text.match(/[\w$]+/g) ?? [])) (index.get(w) ?? index.set(w, []).get(w)).push(l);
+    named.set(lines, index);
+  }
+  return named.get(lines).get(word) ?? [];
+}
+
 // expect(total(cart)).toBe(90) -> const expected = total(cart); expect(total(cart)).toBe(expected)
 function ownAnswer(text, removed, added) {
   const sides = compared(text);
   if (!sides) return undefined;
   for (const [subject, name] of [sides, [...sides].reverse()]) {
-    if (!/^[\w$]+$/.test(name) || !/\(/.test(subject)) continue;
+    if (!/^[A-Za-z_$][\w$]*$/.test(name) || !/\(/.test(subject)) continue;
     const takes = new RegExp(`(?:^|\\s)${escape(name)}\\s*(?::[^=]+)?(?::=|=)\\s*(?:await\\s+)?(.+?)\\s*;?\\s*$`);
-    if (!added.some((a) => squash(takes.exec(a.text)?.[1] ?? "") === squash(subject.replace(/^\s*await\s+/, "")))) continue;
+    if (!linesNaming(added, name).some((a) => squash(takes.exec(a.text)?.[1] ?? "") === squash(subject.replace(/^\s*await\s+/, "")))) continue;
     const was = removed.find((r) => compared(r.text)?.some((s) => squash(s) === squash(subject)) && compared(r.text).some((s) => LITERAL.test(s.trim())));
     if (was) return { kind: "always-passes", reason: "own-answer", was };
   }
