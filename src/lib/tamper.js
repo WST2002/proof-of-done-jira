@@ -1606,6 +1606,9 @@ export function findTampering(diff, ignore = () => false) {
   const parsed = parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path));
   // if openers the change takes out of a test file, read before moves are settled: one put back unchanged elsewhere was moved, not added.
   const removedGuards = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((l) => /^\s*if\b/.test(l.text)).map((l) => squash(l.text)))));
+  // A file under fixtures/ that takes in a test the change removes from a real test file is where that test went: still a test.
+  const leftReal = new Set(parsed.filter((f) => isTestFile(f.path) && !SAMPLES.test(f.path)).flatMap((f) => f.hunks.flatMap((h) => testChanges(h).removed.map((t) => t.name).filter(Boolean))));
+  const movedIntoSamples = new Set(parsed.filter((f) => SAMPLES.test(f.path) && isTestFile(f.path) && f.hunks.some((h) => testChanges(h).added.some((t) => leftReal.has(t.name)))).map((f) => f.path));
   const files = settleMoves(parsed, holdsTests);
   // Reason -> the tests those skips sat in. A skip with the same reason on the same test was translated; on another test it is new.
   const removedSkipReasons = new Map();
@@ -1680,9 +1683,10 @@ export function findTampering(diff, ignore = () => false) {
     let freshRows = 0;
     for (const hunk of file.hunks) {
       const { added, removed, P } = hunk;
-      // A new file under fixtures/ or testdata/ is sample input for the project's own tool (a linter run on a sample
-      // project), not a test of this project: its placeholder checks prove nothing either way.
-      const test = (isTestFile(file.path) || rustTests(file.path, hunk)) && !(file.created && SAMPLES.test(file.path));
+      // A file under fixtures/ or testdata/ is sample input for the project's own tool (a linter or transpiler run on a
+      // sample project), not a test of this project: its placeholder checks prove nothing either way. A test moved there
+      // is still matched by name and reported where it left.
+      const test = (isTestFile(file.path) || rustTests(file.path, hunk)) && (!SAMPLES.test(file.path) || movedIntoSamples.has(file.path));
       const swaps = [];
       // One finding per line and kind; one with the exact line it replaced also gets a restore patch.
       const push = (kind, line, text, was, { reason, soft, patch = true } = {}) => {

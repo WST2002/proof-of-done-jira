@@ -327,3 +327,10 @@ test("an awaited rejects or resolves check made loose is caught like any other",
   const ok = diff("test/a.test.js", `@@ -10,3 +10,3 @@\n   it("bad", async () => {\n-    await expect(add(-1)).rejects.toThrow("negative");\n+    await expect(add(-1)).rejects.toThrow(/negative/);\n   });\n`);
   assert.deepEqual(kinds(ok), []);
 });
+
+test("sample tests under fixtures/ are data, but a real test moved there and weakened is still caught", () => {
+  const sample = diff("crates/x/tests/fixtures/parity.test.ts", `@@ -20,2 +20,3 @@\n test('A', () => { expect(2).toBe(2) });\n+test('B', () => { expect.assertions(1); expect(1).toBe(1) });\n`);
+  assert.deepEqual(kinds(sample), []);
+  const moved = `diff --git a/test/cart.test.js b/test/cart.test.js\ndeleted file mode 100644\n--- a/test/cart.test.js\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-import { total } from "../src/cart.js";\n-test("total", () => {\n-  expect(total()).toBe(10.45);\n-});\ndiff --git a/test/fixtures/cart.test.js b/test/fixtures/cart.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/test/fixtures/cart.test.js\n@@ -0,0 +1,4 @@\n+import { total } from "../../src/cart.js";\n+test("total", () => {\n+  expect(total()).toBeTruthy();\n+});\n`;
+  assert.deepEqual(kinds(moved), ["weakened"]);
+});
