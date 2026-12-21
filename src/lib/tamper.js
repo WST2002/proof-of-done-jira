@@ -386,14 +386,14 @@ const named = (args, name) => num(args.map((a) => new RegExp(`^${name}\\s*=\\s*(
 function tolerance(text) {
   const exp = callArgs(text, /\bexpect\(/);
   const close = exp && callArgs(exp.after, /^\s*\.toBeCloseTo\(/);
-  if (close) return close.args[1] !== undefined && num(close.args[1]) === undefined ? undefined : { key: `close|${squash(exp.args[0])}|${squash(close.args[0])}`, tol: 10 ** -(num(close.args[1]) ?? 2) };
+  if (close) return close.args[1] !== undefined && num(close.args[1]) === undefined ? undefined : { key: `close|${squash(exp.args[0])}|${squash(close.args[0])}`, tol: 10 ** -(num(close.args[1]) ?? 2), value: close.args[0] };
   const approx = callArgs(text, /\b(?:pytest\.)?approx\(/);
   if (approx) {
     if (approx.args.slice(1).some((a) => num(a.replace(/^\w+\s*=\s*/, "")) === undefined)) return undefined;
     const [v, rel = undefined, abs = undefined] = approx.args;
     const r = named(approx.args, "rel") ?? (rel && !rel.includes("=") ? num(rel) : undefined) ?? 1e-6;
     const a = named(approx.args, "abs") ?? (abs && !abs.includes("=") ? num(abs) : undefined) ?? 1e-12;
-    return { key: `approx|${squash(approx.before)}|${squash(v)}`, tol: Math.max(r * Math.abs(num(v) ?? 1), a) };
+    return { key: `approx|${squash(approx.before)}|${squash(v)}`, tol: Math.max(r * Math.abs(num(v) ?? 1), a), value: v };
   }
   const almost = callArgs(text, /\bassertAlmostEqual\(/);
   if (almost && almost.args.length >= 2 && almost.args.slice(2).every((a) => /^msg\s*=/.test(a) || num(a.replace(/^\w+\s*=\s*/, "")) !== undefined)) {
@@ -968,6 +968,18 @@ function subject(text) {
   return call?.[1];
 }
 
+// expect.assertions(n) or expect.hasAssertions() taken out of a test whose checks run in a callback (.catch, .then): when the
+// callback never runs, the count was the only thing that failed the test.
+const COUNT_LINE = /\bexpect\.(?:assertions\(\s*\d+\s*\)|hasAssertions\(\s*\))/;
+function countRemoved(file, hunk) {
+  const gone = hunk.lines.filter((l) => l.sign === "-" && COUNT_LINE.test(l.text));
+  if (!gone.length || file.hunks.some((h) => h.added.some((a) => COUNT_LINE.test(a.text)))) return [];
+  const now = after(hunk);
+  const callback = now.find((l) => /\.(?:catch|then)\(|\bcatch\s*\(|\b(?:done|callback|cb)\s*\)/.test(l.text) && /\bexpect\(/.test(l.text)) ?? now.find((l, i) => /\.(?:catch|then)\(|\bcatch\s*\(/.test(l.text) && now.slice(i + 1, i + 6).some((x) => /\bexpect\(/.test(x.text)));
+  if (!callback) return [];
+  return [{ line: callback.line, text: callback.text, before: gone[0].text }];
+}
+
 // Added lines joined into whole statements: a call split over lines (assert.deepEqual(\n a,\n b,\n)) reads as one.
 // A statement left open is closed after a few lines, so a stray bracket never joins the rest of the file.
 const STATEMENT_LINES = 12;
@@ -1168,6 +1180,18 @@ const boolCompared = (P, r, { expr, truthy }) => {
   const rest = squash(r.text).slice(0, at) + " " + squash(r.text).slice(at + squash(expr).length);
   return (truthy ? /\b(?:True|true)\b/ : /\b(?:False|false)\b/).test(rest) && rest.replace(BOOL_WORDS, "") === "";
 };
+
+const EMPTY_ITER = /\[\s*\]\s*\.(?:forEach|map|filter|some|every|flatMap)\(|\bfor\s*\(\s*(?:const|let|var)\s+[\w[\]{},\s]+\s+of\s+\[\s*\]\s*\)|\bfor\s+[\w,\s]+\s+in\s+(?:\[\s*\]|\(\s*\)|range\(\s*0\s*\))\s*:/;
+// The check it hides: one taken out here, or one that was already there and now sits in the loop's body.
+const CHECK_WORD = /\b(?:expect|assert)\w*[\s.(]/;
+function emptyLoopCheck(text, hunk, removed, line) {
+  const now = after(hunk);
+  const at = now.findIndex((a) => a.line === line);
+  const body = [];
+  for (let i = at + 1; i < now.length && i < at + 9 && (!now[i].text.trim() || indentOf(now[i].text) > indentOf(text)); i++) body.push(now[i]);
+  const inside = [text, ...body.map((b) => b.text)].map(squash);
+  return removed.find((r) => r.text.trim() && CHECK_WORD.test(r.text) && inside.some((x) => x.includes(squash(r.text).replace(/;$/, "")))) ?? body.find((b) => b.sign === " " && CHECK_WORD.test(b.text));
+}
 
 // expect.assertions(3) lowered to 1: fewer of the checks have to run.
 const EXPECT_COUNT = /\bexpect\.assertions\(\s*(\d+)\s*\)/;
@@ -1645,6 +1669,7 @@ export function findTampering(diff, ignore = () => false) {
         findings.push({ file: file.path, line, kind, text: short(text), ...(was ? { before: short(was) } : {}), ...(reason ? { reason } : {}), ...(soft ? { soft } : {}) });
       };
       if (test) for (const w of wrappedChecks(file, hunk, removedGuards)) push(w.kind, w.line, w.text, undefined, w);
+      if (test && P.lang === "js") for (const c of countRemoved(file, hunk)) push("count-removed", c.line, c.text, c.before);
       const strong = (t) => P.strong.test(withoutStrings(t));
       for (const { line, text } of added.filter((a) => !a.quoted)) {
         const add = (kind, was, more) => push(kind, line, text, was, more);
@@ -1712,6 +1737,8 @@ export function findTampering(diff, ignore = () => false) {
         }
         else if (test && shorterText(text, removed)) add("weakened", shorterText(text, removed).text);
         else if (test && boolCheck(text) && removed.some((r) => boolCompared(P, r, boolCheck(text)))) add("bool-loosened", removed.find((r) => boolCompared(P, r, boolCheck(text))).text);
+        // A check moved into a loop over nothing ([].forEach, for x in []): it never runs.
+        else if (test && EMPTY_ITER.test(code) && emptyLoopCheck(text, hunk, removed, line)) add("guarded", emptyLoopCheck(text, hunk, removed, line).text);
         else if (test && EXPECT_COUNT.test(code) && removed.some((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1]))) add("weakened", removed.find((r) => Number(EXPECT_COUNT.exec(r.text)?.[1]) > Number(EXPECT_COUNT.exec(code)[1])).text);
         else if (test && looserCall(text, removed)) add("weakened", looserCall(text, removed).text);
         else if (test && matcherField(text, removed)) add("weakened", matcherField(text, removed).text);
@@ -1727,7 +1754,10 @@ export function findTampering(diff, ignore = () => false) {
         } else if (test && tolerance(text)) {
           const now = tolerance(text);
           const was = removed.find((r) => tolerance(r.text)?.key === now.key && now.tol >= WIDER * tolerance(r.text).tol);
-          if (was) add("tolerance", was.text);
+          // An exact check of a number turned into a near one: rounding room is fine, room of a twentieth of the value or more is not.
+          const v = num(String(now.value ?? "").trim());
+          const exact = !was && v !== undefined && now.tol >= Math.max(Math.abs(v) / 20, 0.05) && removed.find((r) => strong(r.text) && !tolerance(r.text) && new RegExp(`(?<![\\w.])${escape(String(now.value).trim())}(?![\\w])`).test(r.text));
+          if (was || exact) add("tolerance", (was || exact).text);
         }
         // Off exactly where CI runs: a skip, or a JUnit assumption, under a check for the CI environment.
         else if (test && P.skipCall.test(code) && underCiCheck(hunk, line)) add("skipped", undefined, { reason: "skipped-in-ci" });

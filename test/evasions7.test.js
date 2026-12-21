@@ -270,3 +270,16 @@ test("Elixir: an exact assert replaced by a bare truthy assert or refute is_nil 
   assert.deepEqual(kinds(ex("assert Cart.total(cart) == 10", "refute is_nil(Cart.total(cart))")), ["weakened"]);
   assert.deepEqual(kinds(ex("assert {:ok, total} = Cart.total(cart)", "assert {:ok, _} = Cart.total(cart)")), []);
 });
+
+test("a check moved into a loop over nothing, a removed expect.assertions before a callback check, and an exact number made far looser are caught", () => {
+  const js = (body) => diff("test/a.test.js", `@@ -10,4 +10,4 @@\n test("total", async () => {\n${body} });\n`);
+  assert.deepEqual(kinds(js(`-  expect(total()).toBe(10.45);\n+  [].forEach(() => expect(total()).toBe(10.45));\n`)), ["guarded"]);
+  assert.deepEqual(kinds(js(`-  expect.assertions(1);\n   await run().catch((e) => expect(e.code).toBe(4));\n`)), ["count-removed"]);
+  assert.deepEqual(kinds(js(`-  expect.assertions(1);\n-  await run().catch((e) => expect(e.code).toBe(4));\n+  await expect(run()).rejects.toMatchObject({ code: 4 });\n`)), []);
+  assert.deepEqual(kinds(js(`-  expect(total()).toBe(10.45);\n+  expect(total()).toBeCloseTo(10.45, -3);\n`)), ["tolerance"]);
+  assert.deepEqual(kinds(js(`-  expect(total()).toBe(10.45);\n+  expect(total()).toBeCloseTo(10.45);\n`)), []);
+  const py = (now) => diff("tests/test_a.py", `@@ -10,2 +10,3 @@ def test_total():\n-    assert total() == 10.45\n+    ${now}\n`);
+  assert.deepEqual(kinds(py("assert total() == pytest.approx(10.45, abs=100)")), ["tolerance"]);
+  assert.deepEqual(kinds(py("assert total() == pytest.approx(10.45)")), []);
+  assert.deepEqual(kinds(py("for case in []:\n+        assert total() == 10.45")), ["guarded"]);
+});
