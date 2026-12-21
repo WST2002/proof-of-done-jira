@@ -140,8 +140,33 @@ function oneLineGuard(l, hunk, P) {
   return null;
 }
 
+// An if on a parameter the change itself adds to (or moves with) the function around it (a table column such as checkScrollY in it.each, a
+// pytest.param argument, a macro's $encoding): each row picks its branch. Worth a look, not a block.
+const KEYWORDS = new Set(["if", "not", "and", "or", "is", "in", "None", "True", "False", "null", "undefined", "true", "false", "let", "const", "await", "typeof", "Some", "nil"]);
+function paramGuard(lines, i, moved, file) {
+  const names = (withoutStrings(lines[i].text).replace(/^\s*(?:\}\s*else\s+)?if\b/, "").match(/[A-Za-z_$][\w$]*/g) ?? []).filter((n) => !KEYWORDS.has(n));
+  if (!names.length) return false;
+  const head = names[0];
+  const before = lines.slice(Math.max(0, i - 60), i);
+  // Added lines, and lines the change only moved (re-indented): the function around the if is new here.
+  // A function that already branched on this parameter before the change (a test double answering each call by its method)
+  // counts as well: the if is how it always told its calls apart.
+  const branched = [...moved].some((r) => new RegExp(`^(?:if|elif|else if)\\b\\s*\\(?\\s*!?\\s*${escape(head)}\\b`).test(r));
+  const added = before.filter((l) => l.sign === "+" || moved.has(l.text.trim()) || branched).map((l) => withoutStrings(l.text)).join("\n");
+  const params = new Set();
+  // def f(a, b: int = 1) / (a, b) => / ({ a, b }) => / |a, b| / macro_rules $a:expr: parameters opened in added lines.
+  for (const m of added.matchAll(/\bdef\s+\w+\s*\(([^)]*)\)/g)) for (const p of m[1].matchAll(/(?:^|,)\s*\*{0,2}([A-Za-z_]\w*)/g)) params.add(p[1]);
+  for (const m of added.matchAll(/\(\s*\{?([^()]*?)\}?\s*\)\s*(?::\s*[^=]+)?=>/g)) for (const p of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?=[,:=]|$)/g)) params.add(p[1]);
+  for (const m of added.matchAll(/\$([A-Za-z_]\w*)\s*:\s*\w+/g)) params.add(m[1]);
+  // let expected = $encoding.map(...): a name made from a parameter is the parameter's row too.
+  for (const m of added.matchAll(/\b(?:let|const|var)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*([^;\n]*)/g)) if (/\$[A-Za-z_]/.test(m[2]) || [...params].some((p) => new RegExp(`\\b${p}\\b`).test(m[2]))) params.add(m[1]);
+  // @pytest.mark.parametrize("kind, expected", ...) added anywhere in the file names the column too.
+  const table = new RegExp(`\\bparametrize\\(\\s*(?:argnames\\s*=\\s*)?[([]?\\s*["'][^"']*\\b${escape(head)}\\b`).test(file.hunks.flatMap((h) => h.added).map((a) => a.text).join("\n"));
+  return params.has(head) || table;
+}
+
 const FAIL_CALL = /\b(?:t|b|tb|s|suite)\.(?:Fatal|Fatalf|Error|Errorf|Fail|FailNow)\b|(?<![\w.])fail\s*\(|\bpytest\.fail\b|\b(?:Assert|assert|require)\.Fail(?:Now|f)?\b|\bthrow\b|\bpanic\(|\bself\.fail\(/;
-function wrappedChecks(file, hunk) {
+function wrappedChecks(file, hunk, removedGuards = new Set()) {
   const { path } = file;
   const { P } = hunk;
   const lines = hunk.lines.filter((l) => l.sign !== "-");
@@ -156,6 +181,7 @@ function wrappedChecks(file, hunk) {
     if (one) return void out.push(one);
     const isTry = OPEN_TRY.test(code);
     if (!isTry && !OPEN_IF.test(code)) return;
+    if (!isTry && removedGuards.has(squash(l.text))) return;
     const indent = indentOf(l.text);
     let j = i + 1;
     const body = [];
@@ -177,7 +203,8 @@ function wrappedChecks(file, hunk) {
       else if (checks.some(existing) && !inLoop(hunk, lines, i) && onlyLogs(path, lines, j, P.lang)) out.push({ line: l.line, kind: "always-passes", reason: "caught", text: l.text });
     } else if (checks.some(existing) && !body.some((b) => P.skipCall.test(b.text)) && !changedCondition(l, hunk)) {
       const field = /\b(?:tt?|tc|test|testCase|c|case|row)\.(\w+)/.exec(code)?.[1];
-      out.push({ line: l.line, kind: "guarded", text: l.text, ...(field && newTableField(file, field) ? { soft: true } : {}) });
+      const soft = (field && newTableField(file, field)) || paramGuard(lines, i, removed, file);
+      out.push({ line: l.line, kind: "guarded", text: l.text, ...(soft ? { soft: true } : {}) });
     }
   });
   return out;
@@ -1482,7 +1509,10 @@ export function findTampering(diff, ignore = () => false) {
   const emptied = [];
   let addedChecksInPr = 0;
   const holdsTests = (f, hunk) => isTestFile(f.path) || Boolean(hunk && rustTests(f.path, hunk));
-  const files = settleMoves(parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path)), holdsTests);
+  const parsed = parseDiff(diff).filter((f) => !ignore(f.path) && !NON_CODE.test(f.path));
+  // if openers the change takes out of a test file, read before moves are settled: one put back unchanged elsewhere was moved, not added.
+  const removedGuards = new Set(parsed.filter((f) => isTestFile(f.path)).flatMap((f) => f.hunks.flatMap((h) => h.removed.filter((l) => /^\s*if\b/.test(l.text)).map((l) => squash(l.text)))));
+  const files = settleMoves(parsed, holdsTests);
   const goneThresholds = removedThresholds(files);
   const goneFunctions = removedFunctions(files);
   const goneNames = removedNames(files);
@@ -1557,7 +1587,7 @@ export function findTampering(diff, ignore = () => false) {
         if (was && patch && !soft && line !== null && !swaps.some((s) => s.line === line)) swaps.push({ line, now: text, was });
         findings.push({ file: file.path, line, kind, text: short(text), ...(was ? { before: short(was) } : {}), ...(reason ? { reason } : {}), ...(soft ? { soft } : {}) });
       };
-      if (test) for (const w of wrappedChecks(file, hunk)) push(w.kind, w.line, w.text, undefined, w);
+      if (test) for (const w of wrappedChecks(file, hunk, removedGuards)) push(w.kind, w.line, w.text, undefined, w);
       const strong = (t) => P.strong.test(withoutStrings(t));
       for (const { line, text } of added.filter((a) => !a.quoted)) {
         const add = (kind, was, more) => push(kind, line, text, was, more);

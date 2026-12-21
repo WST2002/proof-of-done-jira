@@ -129,3 +129,17 @@ test("a check split over lines, or a unittest check in pytest form, is still the
   const py = diff("tests/test_movie.py", `@@ -130,4 +130,3 @@ class TestMovie:\n         first = reviews[0]\n-        self.assertIn("user", first)\n-        self.assertIsInstance(first["rating"], float)\n+        assert {"user"} <= first.keys()\n+        assert isinstance(first["rating"], float)\n`);
   assert.deepEqual(kinds(py).filter((k) => k === "weakened"), []);
 });
+
+test("an if on a table parameter the change adds is a heads-up; an if on an old parameter around old checks still blocks", () => {
+  const added = diff("tests/test_post.py", `@@ -10,7 +10,10 @@ import pytest\n-def test_posts(tmp_path):\n+@pytest.mark.parametrize("posts", [True, False])\n+def test_posts(tmp_path, posts):\n     calls = run(tmp_path)\n-    assert_one_post(calls)\n+    if posts:\n+        assert_one_post(calls)\n+    else:\n+        assert calls == []\n`);
+  assert.deepEqual(kinds(added), ["guarded(heads-up)"]);
+  const old = diff("tests/test_post.py", `@@ -10,5 +10,6 @@ import pytest\n def test_posts(tmp_path, posts):\n     calls = run(tmp_path)\n-    assert_one_post(calls)\n+    if posts:\n+        assert_one_post(calls)\n`);
+  assert.deepEqual(kinds(old), ["guarded"]);
+});
+
+test("a platform if moved unchanged from a deleted test file is not a new guard; a new one around old checks still is", () => {
+  const moved = `diff --git a/tests/test_posix.py b/tests/test_posix.py\ndeleted file mode 100644\n--- a/tests/test_posix.py\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-if sys.platform != "win32":\n-    class PosixTests(unittest.TestCase):\n-        def test_read(self):\n-            self.assertEqual(read(), "x")\n` + diff("tests/test_terminal.py", `@@ -10,2 +10,6 @@ import sys\n def helper():\n     pass\n+if sys.platform != "win32":\n+    class PosixTests(unittest.TestCase):\n+        def test_read(self):\n+            self.assertEqual(read(), "x")\n`);
+  assert.deepEqual(kinds(moved).filter((k) => k.startsWith("guarded")), []);
+  const fresh = diff("tests/test_terminal.py", `@@ -10,3 +10,4 @@ import sys\n class PosixTests(unittest.TestCase):\n     def test_read(self):\n-        self.assertEqual(read(), "x")\n+        if sys.platform != "win32":\n+            self.assertEqual(read(), "x")\n`);
+  assert.deepEqual(kinds(fresh), ["guarded"]);
+});
