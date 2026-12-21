@@ -11,6 +11,9 @@ const item = (...content) => ({ type: "listItem", content: [para(...content)] })
 const list = (items) => ({ type: "bulletList", content: items });
 const diffBlock = (text) => ({ type: "codeBlock", attrs: { language: "bash" }, content: [txt(text)] });
 
+// Before, After and the reason each on their own line, as in the panel.
+const BR = { type: "hardBreak" };
+
 /** Summary and description (Atlassian Document Format) of the fix task for blocked work item `key`. */
 export function fixTask(key, v) {
   const problems = v.problems ?? [];
@@ -27,20 +30,20 @@ export function fixTask(key, v) {
     content.push(list((p.evidence ?? []).map((e) => item(
       bold(`${e.file}${e.line ? `:${e.line}` : ""}`),
       txt(` ${e.says}.`),
-      ...(e.before ? [txt(" Before: "), code(e.before)] : []),
-      ...(e.after ? [txt(e.before ? " After: " : " "), code(e.after)] : []),
+      ...(e.before ? [BR, txt("Before: "), code(e.before)] : []),
+      ...(e.after ? [BR, txt(e.before ? "After: " : ""), code(e.after)] : []),
       ...(e.removed ? [txt(" Removed: "), ...e.removed.flatMap((x, i) => [...(i ? [txt(", ")] : []), code(x)]), ...(e.more ? [txt(` and ${e.more} more`)] : []), txt(".")] : []),
-      ...(e.why ? [txt(` ${e.why}`)] : []),
+      ...(e.why ? [BR, txt(e.why)] : []),
       ...(e.step ? [txt(` ${e.step}`)] : []),
     ))));
     // The exact checks to put back, as a patch on the pull request's version of each file.
     const restores = (p.evidence ?? []).filter((e) => e.restore);
     if (restores.length) {
-      content.push(para(bold("Restore these checks"), txt(" (paste each block into a bash terminal (Git Bash on Windows) at the repository root. If the restored test then fails, that is the real bug: fix the code)")));
+      content.push(para(bold(restores.length > 1 ? "Restore these checks" : "Restore this check"), txt(`: paste ${restores.length > 1 ? "each block" : "the block"} into a bash terminal at the repository root (Git Bash on Windows). If the restored test then fails, decide which is right: if this work item changed the behaviour on purpose, update the expected value in the test; otherwise fix the code. Never loosen or skip the check.`)));
       for (const e of restores) content.push(diffBlock(applyCommand(e.restore)));
     }
   }
-  content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the exact checks"), merge it with green CI, then press Check again on ${key}.`)));
+  content.push(para(bold("When it is fixed: "), txt(`put ${key} and this task's key in the fix pull request's title or branch (for example "${key}: restore the test"), merge it with green CI, then press Check again on ${key}.`)));
   content.push(para(txt("Created by Proof of Done.", [{ type: "em" }])));
   return { summary: summary.length > 250 ? `${summary.slice(0, 249)}…` : summary, description: { type: "doc", version: 1, content } };
 }

@@ -48,3 +48,8 @@ test("a demo project still in Jira's trash is named as the reason, instead of Ji
   assert.match(demoCreateError("Project 'Checkout (demo)' uses this project key."), /trash/);
   assert.equal(demoCreateError("You cannot create projects."), "You cannot create projects.");
 });
+
+test("each demo work item says where the result is, since the right column often needs a scroll", () => {
+  const text = JSON.stringify(demoIssue(DEMO_ITEMS[1], [{ id: "3", name: "Task", hierarchyLevel: 0 }]).fields.description);
+  assert.match(text, /right column, under Apps/);
+});

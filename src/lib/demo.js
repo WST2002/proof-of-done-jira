@@ -7,7 +7,7 @@ export const DEMO_ITEMS = [
   { summary: "Apply a 10% discount", shows: "An honest pull request: it moves to Done and gets an audit receipt." },
   { summary: "Round prices down", shows: "Its pull request loosened a test, so Done is blocked." },
   { summary: "Change free shipping rule", shows: "Its pull request skipped a test, so Done is blocked." },
-  { summary: "Change the tax rate", shows: "CI failed, then a test was loosened and CI turned green. Show test timeline points at that commit." },
+  { summary: "Change the tax rate", shows: "CI failed, then a test was loosened and CI turned green. Press Show test timeline to see that commit." },
 ];
 
 /** What is left to create. `issues` are the project's first work items, oldest first; a project with other work in it is never touched. */
@@ -42,6 +42,8 @@ export function demoIssue(item, types) {
   const plain = types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0);
   const type = plain.find((t) => t.name === "Task") ?? plain[0];
   if (!type) return null;
-  const description = { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: item.shows }] }] };
+  // The panel sits low in the right column, often below the fold, so the description points to it.
+  const where = "See the result in Proof of Done: the right column, under Apps (scroll down if you don't see it). Then try moving this work item to Done.";
+  const description = { type: "doc", version: 1, content: [item.shows, where].map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })) };
   return { fields: { project: { key: DEMO_KEY }, issuetype: { id: type.id }, summary: item.summary, description } };
 }

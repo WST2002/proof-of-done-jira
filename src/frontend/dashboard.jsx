@@ -1,7 +1,8 @@
 // Project page: one place for a team lead to see what Proof of Done blocked, which test shortcuts it caught,
 // and who overrode a block and why. It reads the result each check saved on the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Spinner, Stack, Strong, Text, User } from "@forge/react";
+import ForgeReconciler, { xcss, Box, Button, DynamicTable, Heading, Inline, Link, Lozenge, PieChart, SectionMessage, Stack, Strong, Text, User } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 
 const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) : "");
@@ -25,9 +26,10 @@ function Tile({ value, label, tag, appearance }) {
 }
 
 // Tiles grow to share each row evenly, so they line up on phones as well as on wide screens.
-const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.1000", flexGrow: "1" });
+const CARD = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", minWidth: "size.600", flexGrow: "1" });
 const SCROLL = xcss({ overflowX: "auto", width: "100%" });
-const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised" });
+// The catches card grows into the rest of the row, so it ends where the tiles above end.
+const PANEL = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", flexGrow: "1", minWidth: "size.1000" });
 // The chart card takes the full width on a phone and about half the row on a wide screen.
 const CHART = xcss({ borderRadius: "border.radius.200", boxShadow: "elevation.shadow.raised", width: "100%", maxWidth: "460px" });
 // [key, title, width%]: the work item column is wide enough that a key like DEMO-3 stays on one line.
@@ -49,16 +51,16 @@ function Dashboard() {
     load();
   }, []);
 
-  if (!d) return <Spinner label="Reading the checks of this project" />;
+  if (!d) return <Loading label="Reading the checks of this project" />;
   if (!d.ok) return <SectionMessage appearance="error" title="Could not show the dashboard"><Text>{d.message}</Text></SectionMessage>;
   const c = d.counts;
 
   const split = [
-    { result: "Ready for Done", count: c.ready, color: COLORS.ready },
+    { result: "Ready or Done", count: c.ready, color: COLORS.ready },
     { result: "Blocked now", count: c.blocked, color: COLORS.blocked },
-    { result: "Let through by override", count: c.overridden, color: COLORS.overridden },
-    { result: "Done in warn-only mode", count: c.warned ?? 0, color: COLORS.warned },
-    { result: "No code needed", count: c.noCode, color: COLORS.noCode },
+    { result: "Overridden", count: c.overridden, color: COLORS.overridden },
+    { result: "Warn only", count: c.warned ?? 0, color: COLORS.warned },
+    { result: "No code", count: c.noCode, color: COLORS.noCode },
   ].filter((r) => r.count);
   const latest = d.caught.flatMap((x) => x.caught.map((e) => ({ ...e, key: x.key }))).slice(0, 5);
 
@@ -71,11 +73,12 @@ function Dashboard() {
 
       <Inline space="space.200" shouldWrap>
         <Tile value={c.checked} label="work items checked" tag="Checked" appearance="default" />
-        <Tile value={c.ready} label="ready for Done" tag="Ready" appearance="success" />
+        <Tile value={c.ready} label="passed: ready or Done" tag="Ready" appearance="success" />
         <Tile value={c.blocked} label="blocked now" tag="Blocked" appearance="removed" />
         <Tile value={c.caught} label="tests changed to pass" tag="Caught" appearance="moved" />
         <Tile value={c.overridden} label="let through with a reason" tag="Override" appearance="inprogress" />
         {c.warned ? <Tile value={c.warned} label="would be blocked, warn only" tag="Warn only" appearance="moved" /> : null}
+        {c.noCode ? <Tile value={c.noCode} label="done with the no-code label" tag="No code" appearance="default" /> : null}
       </Inline>
 
       <Inline space="space.200" shouldWrap alignBlock="stretch">
@@ -110,7 +113,7 @@ function Dashboard() {
         <DynamicTable
           head={head(["key", "Work item", 12], ["summary", "Summary"], ["status", "Status"], ["why", "Why it is blocked"])}
           rows={d.blocked.map((b) => ({ key: b.key, cells: [{ key: "key", content: keyLink(b.key) }, { key: "summary", content: b.summary }, { key: "status", content: <Lozenge>{b.status}</Lozenge> }, { key: "why", content: why(b.blocker) || "Open the work item and press Check again to see why." }] }))}
-          emptyView="Nothing is blocked. Every checked work item is ready for Done, or was let through with a reason."
+          emptyView="Nothing is blocked right now."
           rowsPerPage={10}
         />
         </Box>
@@ -130,7 +133,7 @@ function Dashboard() {
       ) : null}
 
       <Stack space="space.100">
-        <Heading size="medium">Tests changed to pass, caught</Heading>
+        <Heading size="medium">Caught: tests changed to pass</Heading>
         <Box xcss={SCROLL}>
         <DynamicTable
           head={head(["key", "Work item", 12], ["what", "What was changed"])}

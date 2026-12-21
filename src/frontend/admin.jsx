@@ -1,6 +1,7 @@
 // Admin page: which GitHub repository each Jira project uses, and an optional read-only token.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, HelperMessage, Inline, Label, Link, SectionMessage, Select, Spinner, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, SectionMessage, Select, Stack, Strong, Text, TextArea, Textfield } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
 
@@ -29,6 +30,19 @@ function TryIt({ project }) {
 }
 
 // Preview, then apply: turns the check on or off for the chosen project's transitions into Done.
+// Numbered, one action per line: as one paragraph the steps were easy to lose, and step 5 names the right rule
+// because "Proof of Done (hide Done while the last check failed)" is listed first among all rules.
+const TEAM_STEPS = [
+  "Add the project's repository in Step 1 above, if it is not there yet.",
+  "Open the project's Space settings: the ••• menu next to its name (Project settings on older sites).",
+  "Work types → pick a work type → Edit workflow.",
+  "Press Add Rule and open the Validate details tab.",
+  "Choose Proof of Done → Select (not \"Proof of Done (hide Done…)\", which is a different rule).",
+  "Pick a transition into Done and press Add. Repeat for every transition that ends in Done.",
+  "Press Update workflow and Save. If Jira asks which work types to use it for, keep them all.",
+  "If other work types use a different workflow, repeat steps 3 to 7 for it.",
+];
+
 function Setup({ refresh }) {
   const [projects, setProjects] = useState(null);
   const [project, setProject] = useState(null);
@@ -37,6 +51,9 @@ function Setup({ refresh }) {
   const [busy, setBusy] = useState(false);
   const [hideDone, setHideDone] = useState(false);
   const [off, setOff] = useState(false);
+  // What Apply is doing, kept apart from `off`: the re-read after Apply resets `off` while the label is still shown.
+  const [applying, setApplying] = useState("");
+  const [turnedOff, setTurnedOff] = useState("");
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
@@ -45,6 +62,7 @@ function Setup({ refresh }) {
   // hide left out: show the project as it is now.
   const look = async (key, { hide, turnOff = false } = {}) => {
     setProject(key);
+    setTurnedOff("");
     setOff(turnOff);
     setPreview(null);
     setProblem("");
@@ -61,6 +79,7 @@ function Setup({ refresh }) {
   };
   const apply = async () => {
     setBusy(true);
+    setApplying(off ? "Turning it off" : "Turning it on");
     let failed = "";
     try {
       const r = await invoke("applySetup", { projectKey: project, hideDone, off });
@@ -68,8 +87,12 @@ function Setup({ refresh }) {
     } catch (e) {
       failed = e.message;
     }
+    const name = preview?.project ?? project;
     await look(project);
+    setApplying("");
     setProblem(failed);
+    // Without this, turning it off ended with the "Nothing changes until you press Apply" box and no word that it worked.
+    if (off && !failed) setTurnedOff(name);
   };
 
   const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
@@ -79,16 +102,20 @@ function Setup({ refresh }) {
   const isOn = company && plans.length > 0 && !changing.length && !off;
   return (
     <Stack space="space.150">
-      <Strong>Step 2: Turn it on for a project</Strong>
+      <Heading size="small">Step 2: Turn it on for a project</Heading>
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
       <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
-      {busy ? <Spinner label="Reading the workflow" /> : null}
+      {busy ? <Loading label={applying || "Reading the workflow"} /> : null}
+      {turnedOff ? <SectionMessage appearance="information" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
       {preview && !preview.ok ? <SectionMessage appearance="error" title="Could not read the workflow"><Text>{preview.message}</Text></SectionMessage> : null}
       {preview?.ok && preview.teamManaged ? (
         <SectionMessage appearance="information" title="Team-managed project">
-          <Text>In this project, first add its repository in Step 1, then add the check by hand: open its Space settings (in the ••• menu next to its name; Project settings on older sites) → Work types → pick a work type → Edit workflow. Press Add Rule, open the Validate details tab → Proof of Done → Select, choose a transition into Done and press Add. Do this for every transition that ends in Done. Then press Update workflow and Save; if Jira asks which work types to use the workflow for, keep them all. If your work types have different workflows, do this for each one.</Text>
+          <Stack space="space.050">
+            <Text>Jira lets apps change only company-managed workflows, so here the check is added by hand, once per workflow:</Text>
+            {TEAM_STEPS.map((t, i) => <Text key={t}>{`${i + 1}. ${t}`}</Text>)}
+          </Stack>
         </SectionMessage>
       ) : null}
       {company && !plans.length && !preview.locked.length ? (
@@ -134,26 +161,26 @@ function Setup({ refresh }) {
   );
 }
 
-// At a glance: what Proof of Done did in each project over the last 30 days. Details are on each project's Proof of Done page.
+// At a glance: what Proof of Done did in each project, counted like each project's dashboard. Details are on each project's Proof of Done page.
 function Overview() {
   const [o, setO] = useState(null);
   useEffect(() => {
     invoke("overview").then(setO).catch((e) => setO({ ok: false, message: e.message }));
   }, []);
-  if (!o) return <Spinner label="Counting the checks" />;
+  if (!o) return <Loading label="Counting the checks" />;
   if (!o.ok) return null;
   return (
     <Stack space="space.100">
-      <Strong>At a glance (last 30 days)</Strong>
+      <Heading size="small">At a glance</Heading>
       {o.projects.length ? (
         o.projects.map((p) => (
           <Text key={p.project}>
             <Strong>{p.project}</Strong>
-            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}`}
+            {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of all blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}${p.noCode ? ` · ${p.noCode} no code` : ""}`}
           </Text>
         ))
       ) : (
-        <Text>No work item was checked in the last 30 days yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
+        <Text>No work item was checked yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
       )}
       <HelperMessage>Every block, catch and override of a project: open the project, then its Proof of Done dashboard tab (under More if the tabs are full).</HelperMessage>
     </Stack>
@@ -164,9 +191,16 @@ function Overview() {
 function GithubAccess({ refresh }) {
   const [a, setA] = useState(null);
   useEffect(() => {
-    invoke("githubAccess").then(setA).catch(() => setA(null));
+    invoke("githubAccess").then(setA).catch(() => setA(false));
   }, [refresh]);
+  // Holds the line while it loads, so the Save button below does not move under the pointer.
+  if (a === null) return <HelperMessage>Checking GitHub access…</HelperMessage>;
   if (!a) return null;
+  if (a.rejected?.includes("your saved token")) return (
+    <SectionMessage appearance="warning" title="GitHub rejected your saved token">
+      <Text>{`It may be expired or revoked. Checks use ${a.source === "none" ? `no token for now, limited to ${a.limit} requests an hour` : a.source} until you paste a new read-only token above.`}</Text>
+    </SectionMessage>
+  );
   return a.source === "none" ? (
     <SectionMessage appearance="warning" title="GitHub: no working token">
       <Text>{`Checks read GitHub without a token, limited to ${a.limit} requests an hour. Add a read-only token above so checks keep working on busy days.`}</Text>
@@ -183,15 +217,12 @@ const DEMO_STEPS = [
   ["applySetup", "Turning on the check (3 of 3)"],
 ];
 
-function Demo({ onReady }) {
-  const [state, setState] = useState(null);
+// `initial` is read together with the settings, so the page appears once and nothing jumps down while you type.
+function Demo({ initial, onReady }) {
+  const [state, setState] = useState(initial);
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
   const [made, setMade] = useState(false);
-
-  useEffect(() => {
-    invoke("demoState").then((r) => setState(r.ok ? r.state : "none")).catch(() => setState("none"));
-  }, []);
 
   const create = async () => {
     setError(null);
@@ -211,12 +242,11 @@ function Demo({ onReady }) {
     onReady();
   };
 
-  if (!state) return <Spinner label="Looking for the demo project" />;
   if (state === "ready") {
     return (
       <SectionMessage appearance={made ? "success" : "discovery"} title={made ? "The demo project is ready" : "Try it on the demo project"}>
         <Stack space="space.050">
-          <Text>{`Open a work item, look at Proof of Done in its right column, then move it to Done. DEMO reads a public demo repository, so Repositories below can stay empty.${made ? "" : " Step 2 shows whether the check is still on for DEMO."}`}</Text>
+          <Text>{`Open a work item, look at Proof of Done in its right column (under Apps), then move it to Done. DEMO reads a public demo repository, so Repositories below can stay empty.${made ? "" : " Step 2 shows whether the check is still on for DEMO."}`}</Text>
           {DEMO_ITEMS.map((item, i) => (
             <Text key={item.summary}>
               <Link href={`/browse/${DEMO_KEY}-${i + 1}`} openNewTab>{`${DEMO_KEY}-${i + 1}`}</Link>
@@ -242,8 +272,7 @@ function Demo({ onReady }) {
           <Button appearance="primary" onClick={create} isDisabled={Boolean(step)}>
             {state === "partial" ? "Finish the demo project" : "Create the demo project"}
           </Button>
-          {step ? <Spinner label={step} /> : null}
-          {step ? <Text>{step}</Text> : null}
+          {step ? <Loading label={step} /> : null}
         </Inline>
         {error ? <ErrorMessage>{`The demo project is not finished: ${error}`}</ErrorMessage> : null}
         {/trash/.test(error ?? "") ? <Link href="/jira/settings/projects/trash" openNewTab>Open the trash</Link> : null}
@@ -254,6 +283,7 @@ function Demo({ onReady }) {
 
 function Admin() {
   const [repos, setRepos] = useState(null);
+  const [demoState, setDemoState] = useState(null);
   const [demoMade, setDemoMade] = useState(false);
   const [token, setToken] = useState("");
   const [skipLabel, setSkipLabel] = useState("");
@@ -266,12 +296,14 @@ function Admin() {
   const [hasBbToken, setHasBbToken] = useState(false);
   const [problems, setProblems] = useState([]);
   const [saved, setSaved] = useState(false);
+  const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
   const [stored, setStored] = useState("");
   const now = JSON.stringify([repos, skipLabel, warnProjects, reviewProjects]);
   const unsaved = now !== stored || Boolean(token || bbToken);
 
   useEffect(() => {
+    invoke("demoState").then((r) => setDemoState(r.ok ? r.state : "none")).catch(() => setDemoState("none"));
     invoke("getSettings").then((s) => {
       setStored(JSON.stringify([s.repos, s.skipLabel, s.warnProjects ?? "", s.reviewProjects ?? ""]));
       setRepos(s.repos);
@@ -291,6 +323,7 @@ function Admin() {
       setProblems(r.problems);
       if (r.ok) {
         setSaved(true);
+        setNotes(r.notes ?? []);
         setStored(now);
         setToken("");
         setBbToken("");
@@ -305,13 +338,13 @@ function Admin() {
     }
   };
 
-  if (repos === null) return <Spinner label="Loading settings" />;
+  if (repos === null || demoState === null) return <Loading label="Loading settings" />;
 
   return (
     <Stack space="space.300">
       <Text>A work item moves to Done only when its GitHub or Bitbucket pull requests are merged, their checks really passed and their tests were not weakened.</Text>
-      <Demo onReady={() => setDemoMade(true)} />
-      <Strong>Step 1: Connect your repositories</Strong>
+      <Demo initial={demoState} onReady={() => setDemoMade(true)} />
+      <Heading size="small">Step 1: Connect your repositories</Heading>
 
       <Stack space="space.100">
         <Label labelFor="repos">Repositories</Label>
@@ -378,8 +411,14 @@ function Admin() {
         </SectionMessage>
       ) : unsaved && !busy ? (
         <Text>You have changes that are not saved yet.</Text>
+      ) : saved && notes.length ? (
+        <SectionMessage appearance="warning" title="Saved, but please check">
+          {notes.map((n, i) => <Text key={i}>{n}</Text>)}
+        </SectionMessage>
       ) : saved ? (
-        <SectionMessage appearance="success" title="Saved" />
+        <SectionMessage appearance="success" title="Saved">
+          <Text>The next check uses these settings. To check a project, turn it on in Step 2 below.</Text>
+        </SectionMessage>
       ) : null}
 
       <Setup refresh={demoMade} />

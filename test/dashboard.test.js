@@ -155,3 +155,14 @@ test("each project row on the settings page carries the share of its blocks that
   const rows = byProject([item("SHOP-1", over(weakened)), item("SHOP-2", weakened), item("SHOP-3", weakened), item("SHOP-4", weakened), item("WEB-1", weakened)]);
   assert.deepEqual(rows.map((r) => [r.project, r.overrideRate]), [["SHOP", 25], ["WEB", 0]]);
 });
+
+test("a check saved before the project had a repository no longer counts as blocked once it has one", () => {
+  const old = { key: "PLAT-9", summary: "s", status: "To Do", record: { passed: false, problems: 0, kinds: [], blocker: "Proof of Done is not set up for this project yet", checkedAt: "2026-12-20T10:00:00Z" } };
+  const ok = { key: "PLAT-8", summary: "s", status: "To Do", record: { passed: true, problems: 0, kinds: [], blocker: "", checkedAt: "2026-12-20T10:00:00Z" } };
+  assert.equal(summarize([old, ok]).counts.blocked, 1);
+  const now = summarize([old, ok], { configured: true });
+  assert.equal(now.counts.blocked, 0);
+  assert.equal(now.counts.checked, 1);
+  assert.equal(now.counts.unchecked, 1);
+  assert.equal(byProject([old, ok], () => true)[0].blocked, 0);
+});

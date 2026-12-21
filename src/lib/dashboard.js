@@ -20,8 +20,12 @@ const percent = (part, whole) => (whole ? Math.round((100 * part) / whole) : 0);
  * issues: [{ key, summary, status, statusCategory, record }] where `record` is the saved check (see record.js),
  * possibly missing. `override` is only set by older tests; overrides now come from the saved record.
  */
-export function summarize(issues) {
-  const checked = issues.filter((i) => i.record);
+// A record with no problems that did not pass was saved while the project had no repository ("not set up").
+// Once a repository is set, that reason is out of date, so the work item counts as not checked yet.
+const beforeSetup = (r) => !r.passed && !r.problems && !(r.kinds ?? []).length;
+
+export function summarize(issues, { configured = false } = {}) {
+  const checked = issues.filter((i) => i.record && !(configured && beforeSetup(i.record)));
   // New records say whether the override still applies (a new commit voids it); older records only had `passed`.
   const overrideOf = (i) => (i.record?.kinds ? i.record.overridden : i.record?.overridden ?? (i.override?.reason ? i.override : null));
   const blocked = checked.filter((i) => !i.record.passed && !overrideOf(i));
@@ -63,7 +67,7 @@ export function summarize(issues) {
 }
 
 /** Per-project counts for the settings page, busiest project first. */
-export function byProject(issues) {
+export function byProject(issues, configured = () => false) {
   const groups = new Map();
   for (const i of issues) {
     const project = i.key.split("-")[0];
@@ -72,7 +76,7 @@ export function byProject(issues) {
   }
   return [...groups.entries()]
     .map(([project, list]) => {
-      const c = summarize(list).counts;
+      const c = summarize(list, { configured: configured(project) }).counts;
       return { project, ...c, overrideRate: percent(c.overridden, c.blocked + c.overridden + c.warned) };
     })
     .filter((p) => p.checked)

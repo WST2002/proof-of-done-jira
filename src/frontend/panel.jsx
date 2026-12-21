@@ -1,27 +1,39 @@
 // Work item panel: the same check the Done transition runs, shown before anyone tries to move the work item.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
+import ForgeReconciler, { Box, Button, Code, CodeBlock, Inline, Link, LinkButton, Lozenge, SectionMessage, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
+import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { applyCommand } from "../lib/apply.js";
 
 const CHECK_STATE = (c) => (c.conclusion === "success" ? "success" : c.status !== "completed" ? "inprogress" : c.conclusion === "skipped" || c.conclusion === "neutral" ? "default" : "removed");
 // With the time zone named, so the panel time is easy to match with the receipt (which is in UTC).
-const at = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZoneName: "short" }) : "");
+// Local time, plus UTC when they differ: the receipt comment is in UTC, so both can be matched at a glance.
+const utc = (d) => d.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const at = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const local = d.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZoneName: "short" });
+  return d.getTimezoneOffset() ? `${local} (${utc(d)}\u00a0UTC)` : local;
+};
+
+// The restored test may fail because of a real bug, or because the work item changed the behaviour on purpose.
+const RESTORE_ADVICE = "If the restored test now fails, decide which is right. If the work item changed this behaviour on purpose, update the expected value in the test; otherwise fix the code. Never loosen or skip the check.";
 
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
   if (result.failed || (!result.done && result.repo && !result.problems?.length)) return { appearance: "warning", title: "Could not check, so Done stays blocked", body: result.message };
-  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: "Done is allowed because a Jira admin set this project to warn only. Fix the points below, or press Check again after a fix. An admin can switch on blocking in Proof of Done settings." };
+  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: `Done is allowed because a Jira admin set this project to warn only. ${result.problems?.length || !result.message ? "Fix the points below, or press Check again after a fix." : `${result.message} Fix this, then press Check again.`} An admin can switch on blocking in Proof of Done settings.` };
   if (result.overridden) return { appearance: "warning", title: "Let through by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
-  if (result.skipped) return { appearance: "success", title: "No code needed", body: result.message };
+  if (result.skipped) return { appearance: "success", title: result.inDone ? "Done: no code needed" : "No code needed", body: result.message };
+  if (result.done && result.inDone) return { appearance: "success", title: "Done, and the check passes", body: "Every linked pull request is merged, its checks passed and its tests were kept honest." };
   if (result.done) return { appearance: "success", title: "Ready for Done", body: "Every linked pull request is merged, its checks passed and its tests were kept honest, so it can move to Done." };
-  if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "warning", title: "Can't move to Done yet: no pull request", body: `Put ${key} in a pull request title or branch name, for example "${key}: fix the cart total". ${result.skipLabel === "" ? "Then" : `If this work needs no code, add the label ${result.skipLabel ?? "no-code"} to the work item, then`} press Check again.` };
+  if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "warning", title: "Can't move to Done yet: no pull request", body: `Put ${key} in a pull request title or branch name, for example "${key}: short description of the change". ${result.skipLabel === "" ? "Then" : `If this work needs no code, add the label ${result.skipLabel ?? "no-code"} to the work item, then`} press Check again.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
   if (result.problems?.some((p) => p.kind === "tampering")) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
     const where = merged ? `in a new pull request with ${key} in its title, because the old one is merged` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: use the step or patch under each one to put them right ${where}, then press Check again.` };
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put ${result.problems.length > 1 ? "each one" : "it"} right with the ${result.problems.length > 1 ? "steps or patches" : "step or patch"} below, ${where}. Then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
@@ -64,8 +76,8 @@ function Evidence({ items, url }) {
                   <Strong>Restore this check:</Strong>{" "}
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
-                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
-                <Text>If the restored test now fails, that is the real bug: fix the code. If the work item really changed the expected value, change the value in the test instead of loosening the check.</Text>
+                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} />
+                <Text>{RESTORE_ADVICE}</Text>
               </Stack>
             ) : null}
             {e.restoredAbove ? <Text>The restore patch above puts this check back too.</Text> : null}
@@ -99,8 +111,8 @@ function Timeline({ number }) {
       setT({ ok: false, message: `Could not read the commits: ${e.message}` });
     }
   };
-  if (!open) return <Button appearance="subtle" onClick={load}>Show test timeline</Button>;
-  if (!t) return <Spinner label="Reading each commit" />;
+  if (!open) return <Inline><Button onClick={load}>Show test timeline</Button></Inline>;
+  if (!t) return <Loading label="Reading each commit" />;
   if (!t.ok) return <Text>{t.message}</Text>;
   return (
     <Stack space="space.075">
@@ -130,7 +142,7 @@ function Override({ onDone }) {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!open) return <Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override (admins)</Button>;
+  if (!open) return <Inline><Button appearance="subtle" onClick={() => setOpen(true)}>Wrong block? Override</Button></Inline>;
   const send = async () => {
     setBusy(true);
     try {
@@ -148,7 +160,7 @@ function Override({ onDone }) {
       <Text>Why is this work done anyway? Write at least 10 characters. The reason is posted on the work item with your name and listed on the project's Proof of Done dashboard. The work item can then move to Done; a new commit on the pull request ends the override.</Text>
       <TextArea onChange={(e) => setReason(e.target.value)} minimumRows={2} placeholder="For example: rounding change approved by finance, see FIN-12" />
       <Inline space="space.100" shouldWrap>
-        <Button appearance="warning" onClick={send} isDisabled={busy}>
+        <Button appearance="warning" onClick={send} isDisabled={busy || reason.trim().length < 10}>
           {busy ? "Saving…" : "Override with this reason"}
         </Button>
         <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
@@ -174,11 +186,13 @@ function FixTask() {
   };
   if (state?.ok) {
     return (
-      <Inline space="space.075" alignBlock="center" shouldWrap>
-        <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
-        <Link href={`/browse/${state.key}`}>{state.key}</Link>
-        <Text>has the evidence and the steps to close it.</Text>
-      </Inline>
+      <Stack space="space.050">
+        <Inline space="space.075" alignBlock="center">
+          <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
+          <Link href={`/browse/${state.key}`}>{state.key}</Link>
+        </Inline>
+        <Text>It has the evidence and the steps to close it. Reload the page to see it under Subtasks.</Text>
+      </Stack>
     );
   }
   return (
@@ -207,7 +221,7 @@ function Panel() {
     try {
       const next = await invoke("check");
       setResult(next);
-      if (before) setRechecked(verdictOf(next) === verdictOf(before) ? `Checked again: still "${verdictOf(next)}".` : `Checked again: now "${verdictOf(next)}".`);
+      if (before) setRechecked(verdictOf(next) === verdictOf(before) ? `Checked again: still "${verdictOf(next)}". Only merged pull requests count, not local changes.` : `Checked again: now "${verdictOf(next)}".`);
     } catch (e) {
       setResult({ failed: true, done: false, problems: [], message: `The check did not finish (${e.message}).` });
     } finally {
@@ -218,7 +232,7 @@ function Panel() {
     run();
   }, []);
 
-  if (busy && !result) return <Spinner label="Checking the linked pull requests" />;
+  if (busy && !result) return <Loading label="Checking the linked pull requests" />;
 
   const head = headline(result, key);
   const tampering = result.problems?.find((p) => p.kind === "tampering");

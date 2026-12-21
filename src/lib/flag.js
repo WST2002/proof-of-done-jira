@@ -10,13 +10,14 @@ const short = (s) => {
 };
 
 /** One short flag text for a check result `v` (from check()). */
-export function flagText(v) {
+export function flagText(v, key = "") {
   const problems = v.problems ?? [];
   if (!problems.length) return v.message;
   const [first] = problems;
   const more = problems.length > 1 ? ` (+${problems.length - 1} more)` : "";
   const next = first.kind === "no-pr" && problems.length === 1 && v.skipLabel
     ? ` No code needed? Add the label "${v.skipLabel}".`
-    : " Details: Proof of Done on the work item.";
-  return `Not done yet: ${short(first.text)}${more}${next}`;
+    : ` Details: open ${key || "the work item"}, Proof of Done under Apps.`;
+  // The board flag does not say which card it is about, so the key leads.
+  return `${key ? `${key} is not` : "Not"} done yet: ${short(first.text)}${more}${next}`;
 }

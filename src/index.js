@@ -2,7 +2,7 @@
 import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import resolverModule from "@forge/resolver";
-import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess } from "./lib/github.js";
+import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess, githubTokenWorks, unreadableRepos } from "./lib/github.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
 import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
@@ -10,6 +10,7 @@ import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateErro
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
 import { flagText } from "./lib/flag.js";
+import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
@@ -51,6 +52,9 @@ async function issueFields(key) {
 // The result is saved on the work item, so a workflow condition can hide Done while the last check failed,
 // and the project dashboard can list every block, catch and override.
 async function remember(key, v) {
+  // An outage (GitHub down, say) is not a result: keep the last real one, so the dashboard does not lose its catches.
+  // A 404, a rate limit or a change too large to read is a real block and is saved.
+  if (v.readFailed) return v;
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -86,19 +90,25 @@ async function strictEvaluate(key) {
     const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
     return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
   } catch (e) {
-    return { done: false, repo, prs: [], problems: [], message: `Could not check ${hostOf(repo)}, so Done is blocked for now: ${e.message}` };
+    return { done: false, repo, prs: [], problems: [], readFailed: isOutage(e), message: readFailure(hostOf(repo), e) };
   }
 }
 
 export async function validate({ issue }) {
   const v = await check(issue.key);
-  return { result: v.done, errorMessage: flagText(v) };
+  return { result: v.done, errorMessage: flagText(v, issue.key) };
 }
 
 // When a work item moves to Done, leave the evidence behind "done" as a comment, so it stays with the work item.
 export async function onIssueUpdated(event) {
   const key = event?.issue?.key;
-  const moved = (event?.changelog?.items ?? []).find((i) => i.field === "status");
+  const items = event?.changelog?.items ?? [];
+  const moved = items.find((i) => i.field === "status");
+  // A label change can be the "no code needed" label: check again so a hidden Done comes back without a click.
+  if (key && !moved && items.some((i) => i.field === "labels")) {
+    await check(key);
+    return;
+  }
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
@@ -190,7 +200,12 @@ const admin = (fn) => async (req) => {
   return notAdmin ? { ok: false, message: notAdmin } : fn(req);
 };
 
-resolver.define("check", async ({ context }) => check(context.extension.issue.key));
+// The panel also says when the work item is already Done, so a passed check there does not read "can move to Done".
+resolver.define("check", async ({ context }) => {
+  const key = context.extension.issue.key;
+  const [v, status] = await Promise.all([check(key), jiraAs("asApp", route`/rest/api/3/issue/${key}?fields=status`).then((r) => r.fields?.status?.statusCategory?.key).catch(() => "")]);
+  return { ...v, inDone: status === "done" };
+});
 
 // A project admin lets a blocked work item through, with a reason that is saved and posted on the work item.
 resolver.define("override", async ({ payload, context }) => {
@@ -250,9 +265,18 @@ resolver.define("fixTask", async ({ context }) => {
 // The project dashboard and the settings page read the saved check of the most recently updated work items.
 // The search runs as the viewer, so nobody sees a work item Jira would hide from them.
 const PROPERTIES = ["proof-of-done"];
-async function recentIssues(as, jql) {
-  const res = await jiraAs(as, route`/rest/api/3/search/jql`, { method: "POST", body: JSON.stringify({ jql, maxResults: 100, fields: ["summary", "status"], properties: PROPERTIES }) });
-  return (res.issues ?? []).map((i) => ({
+// Reads up to `pages` pages of 100: the site-wide overview needs more than one page on a busy site,
+// or the projects further down the list would show fewer checks than their own dashboard.
+async function recentIssues(as, jql, pages = 1) {
+  const issues = [];
+  let nextPageToken;
+  for (let page = 0; page < pages; page++) {
+    const res = await jiraAs(as, route`/rest/api/3/search/jql`, { method: "POST", body: JSON.stringify({ jql, maxResults: 100, fields: ["summary", "status"], properties: PROPERTIES, ...(nextPageToken ? { nextPageToken } : {}) }) });
+    issues.push(...(res.issues ?? []));
+    nextPageToken = res.nextPageToken;
+    if (!nextPageToken) break;
+  }
+  return issues.map((i) => ({
     key: i.key,
     summary: i.fields?.summary ?? "",
     status: i.fields?.status?.name ?? "",
@@ -265,9 +289,12 @@ resolver.define("dashboard", async ({ context }) => {
   const project = context.extension?.project?.key;
   if (!project) return { ok: false, message: "Open this page from a Jira project." };
   try {
-    const issues = await recentIssues("asUser", `project = "${project}" ORDER BY updated DESC`);
+    // By id: a key once held by a deleted or renamed project can make `project = KEY` find nothing.
+    const id = context.extension?.project?.id;
+    const issues = await recentIssues("asUser", `project = ${id ? Number(id) : `"${project}"`} ORDER BY updated DESC`);
     const { config } = await settings();
-    return { ok: true, project, repo: repoFor(config, `${project}-1`), shown: issues.length, ...summarize(issues) };
+    const repo = repoFor(config, `${project}-1`);
+    return { ok: true, project, repo, shown: issues.length, ...summarize(issues, { configured: Boolean(repo) }) };
   } catch (e) {
     return { ok: false, message: `Could not read the work items: ${e.message}` };
   }
@@ -295,9 +322,17 @@ resolver.define("timeline", async ({ payload, context }) => {
 
 resolver.define("overview", admin(async () => {
   try {
-    const since = Date.now() - 30 * 24 * 3600 * 1000;
-    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC");
-    return { ok: true, projects: byProject(issues.filter((i) => i.record?.checkedAt && Date.parse(i.record.checkedAt) >= since)) };
+    // Same counting as each project's dashboard, so the two pages show the same numbers.
+    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
+    const { config } = await settings();
+    // Each project's dashboard reads its 100 most recently updated work items, so only those count here too.
+    const seen = new Map();
+    const newest = issues.filter((i) => {
+      const p = i.key.split("-")[0];
+      seen.set(p, (seen.get(p) ?? 0) + 1);
+      return seen.get(p) <= 100;
+    });
+    return { ok: true, projects: byProject(newest, (project) => Boolean(repoFor(config, `${project}-1`))) };
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -320,14 +355,33 @@ resolver.define("saveSettings", admin(async ({ payload }) => {
   problems.push(...warn.problems);
   const review = parseReviewProjects(payload.reviewProjects);
   problems.push(...review.problems);
+  if (!payload.clearToken && payload.token?.trim() && !(await githubTokenWorks({ fetch: api.fetch, token: payload.token.trim() }))) {
+    problems.push("GitHub rejected this token: it may be mistyped, expired or revoked. Paste a new read-only token.");
+  }
   if (problems.length) return { ok: false, problems };
   await kvs.set(CONFIG, { ...config, skipLabel: (payload.skipLabel ?? "").trim(), warnProjects: warn.projects, reviewProjects: review.projects });
   if (payload.clearToken) await kvs.deleteSecret(TOKEN);
   else if (payload.token?.trim()) await kvs.setSecret(TOKEN, payload.token.trim());
   if (payload.clearBitbucketToken) await kvs.deleteSecret(BB_TOKEN);
   else if (payload.bitbucketToken?.trim()) await kvs.setSecret(BB_TOKEN, payload.bitbucketToken.trim());
-  return { ok: true, problems: [], hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
+  return { ok: true, problems: [], notes: await settingsNotes(config), hasToken: Boolean(await kvs.getSecret(TOKEN)), hasBitbucketToken: Boolean(await kvs.getSecret(BB_TOKEN)) };
 }));
+
+// Saved, but worth a look: project keys this site does not have, and GitHub repositories the checks cannot read.
+async function settingsNotes(config) {
+  try {
+    const keys = Object.keys(config.projects);
+    const known = keys.length ? new Set((await listProjects()).map((p) => p.key)) : new Set();
+    const repos = [...new Set([config.defaultRepo, ...Object.values(config.projects)].filter((r) => r && !r.startsWith("bitbucket:")))].slice(0, 10);
+    const missing = await unreadableRepos({ fetch: api.fetch, tokens: [await kvs.getSecret(TOKEN), process.env.GITHUB_TOKEN], repos });
+    return [
+      ...keys.filter((k) => !known.has(k)).map((k) => `There is no project ${k} on this site. Check the key, or remove the line.`),
+      ...missing.map((r) => `GitHub repository ${r} was not found or is not readable. Check the spelling, and add a read-only token above if it is private.`),
+    ];
+  } catch {
+    return [];
+  }
+}
 
 // --- guided setup: preview, then apply, the validator and condition on a project's transitions into Done ---------
 const jira = (path, init) => jiraAs("asApp", path, init);

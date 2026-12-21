@@ -105,3 +105,15 @@ test("a plan knows whether the check is on anywhere, so a half set up project ca
   assert.equal(planSetup({ workflow, statuses, validator: VAL, condition: COND }).hasCheck, false);
   assert.equal(planSetup({ workflow: withBoth, statuses, validator: VAL, condition: COND }).hasCheck, true);
 });
+
+test("Declined or Cancel request ends work without finishing it, so it gets no check; turning off still cleans it", () => {
+  const st = [...statuses, { id: "20", name: "Declined", statusReference: "20", statusCategory: "DONE" }, { id: "21", name: "Canceled", statusReference: "21", statusCategory: "DONE" }];
+  const wf = { ...workflow, statuses: [...workflow.statuses, { statusReference: "20" }, { statusReference: "21" }], transitions: [...workflow.transitions,
+    { id: "71", name: "Fail", toStatusReference: "20", validators: [], conditions: null, actions: [] },
+    { id: "51", name: "Decline", toStatusReference: "20", validators: [], conditions: null, actions: [] },
+    { id: "61", name: "Cancel request", toStatusReference: "21", validators: [{ ruleKey: VAL.ruleKey, parameters: { key: VAL.id } }], conditions: null, actions: [] }] };
+  const on = planSetup({ workflow: wf, statuses: st, validator: VAL, condition: COND, hideDone: false });
+  assert.deepEqual(on.changes.map((c) => c.transition), ["Done"]);
+  const off = planSetup({ workflow: wf, statuses: st, validator: VAL, condition: COND, on: false });
+  assert.deepEqual(off.changes.map((c) => c.transition), ["Cancel request"]);
+});
