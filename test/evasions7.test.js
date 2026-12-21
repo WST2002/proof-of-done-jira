@@ -195,3 +195,10 @@ test("Go Ginkgo: an It made pending (PIt / XIt) or focused (FIt) is caught", () 
   assert.deepEqual(kinds(g("PIt")), ["skipped"]);
   assert.deepEqual(kinds(g("FIt")).length, 1);
 });
+
+test("deleting a test folder's settings or conftest.py is a heads-up; deleting a test file still blocks", () => {
+  const del = (path, body) => `diff --git a/${path} b/${path}\ndeleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1,3 +0,0 @@\n${body}`;
+  assert.deepEqual(kinds(del("apps/core/test/jest-e2e.json", `-{\n-  "testRegex": ".e2e-spec.ts$"\n-}\n`)), ["deleted-support(heads-up)"]);
+  assert.deepEqual(kinds(del("tests/e2e/conftest.py", `-@pytest.fixture\n-def db():\n-    assert start()\n`)), ["deleted-support(heads-up)"]);
+  assert.deepEqual(kinds(del("tests/e2e/test_smoke.py", `-def test_smoke():\n-    assert ping() == "ok"\n-\n`)), ["deleted-file"]);
+});

@@ -1085,8 +1085,11 @@ const removedWithCode = (gone, files) => {
   return code.some((f) => codeName(f.path) === testedName(gone.path)) || (beside.every((f) => f.deleted) && beside.filter((f) => code.includes(f) && langOf(f.path)).length > 1);
 };
 // A helper, a fixture class or an annotation in a test folder, deleted: it held no test and no check.
+// Settings in a test folder (jest-e2e.json, pytest.ini, a .yaml fixture list) and pytest fixtures (conftest.py) hold no test either.
+const TEST_SETTINGS = /\.(?:json|ini|cfg|toml|ya?ml)$|(^|\/)conftest\.py$/;
 const deletedSupport = (f) =>
-  f.deleted && isTestFile(f.path) && Boolean(langOf(f.path)) && !SAMPLES.test(f.path) && f.hunks.some((h) => h.removed.length) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)));
+  f.deleted && isTestFile(f.path) && !SAMPLES.test(f.path) && f.hunks.some((h) => h.removed.length) &&
+  (TEST_SETTINGS.test(f.path) || (Boolean(langOf(f.path)) && !f.hunks.some((h) => h.removed.some((r) => h.P.check.test(withoutStrings(r.text)) || h.P.decl.test(r.text)))));
 
 // Rust keeps unit tests next to the code, in #[cfg(test)] mod tests: a hunk there is test code. A hunk whose changes all sit
 // above the #[cfg(test)] line is the code part of the file, even when a helper there asserts.
