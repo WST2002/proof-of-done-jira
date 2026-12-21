@@ -165,11 +165,15 @@ export async function githubAccess({ fetch, tokens }) {
 
 /** Whether GitHub accepts a token: false only on a clear 401, so a network hiccup never blocks a save. */
 export async function githubTokenWorks({ fetch, token }) {
-  const res = await fetch(`${API}/rate_limit`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", Authorization: `Bearer ${token}` } });
-  return res.status !== 401;
+  try {
+    const res = await fetch(`${API}/rate_limit`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", Authorization: `Bearer ${token}` } });
+    return res.status !== 401;
+  } catch {
+    return true;
+  }
 }
 
-/** GitHub repositories the given tokens cannot read (404 or 403), checked with the first token that works. */
+/** GitHub repositories no token can see (404). A rate limit or an outage never marks a repository as missing. */
 export async function unreadableRepos({ fetch, tokens, repos }) {
   const base = { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", "X-GitHub-Api-Version": "2022-11-28" };
   const missing = [];
@@ -177,7 +181,7 @@ export async function unreadableRepos({ fetch, tokens, repos }) {
     let ok = false;
     for (const token of [...tokens.filter(Boolean), null]) {
       const res = await fetch(`${API}/repos/${repo}`, { headers: token ? { ...base, Authorization: `Bearer ${token}` } : base });
-      if (res.ok || res.status >= 500 || res.status === 429) { ok = true; break; }
+      if (res.status !== 404) { ok = true; break; }
     }
     if (!ok) missing.push(repo);
   }

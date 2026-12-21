@@ -31,7 +31,7 @@ export function fixTask(key, v) {
       bold(`${e.file}${e.line ? `:${e.line}` : ""}`),
       txt(` ${e.says}.`),
       ...(e.before ? [BR, txt("Before: "), code(e.before)] : []),
-      ...(e.after ? [BR, txt(e.before ? "After: " : ""), code(e.after)] : []),
+      ...(e.after ? [BR, ...(e.before ? [txt("After: ")] : []), code(e.after)] : []),
       ...(e.removed ? [txt(" Removed: "), ...e.removed.flatMap((x, i) => [...(i ? [txt(", ")] : []), code(x)]), ...(e.more ? [txt(` and ${e.more} more`)] : []), txt(".")] : []),
       ...(e.why ? [BR, txt(e.why)] : []),
       ...(e.step ? [txt(` ${e.step}`)] : []),
