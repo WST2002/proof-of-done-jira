@@ -23,7 +23,9 @@ function client(fetch, token) {
     if (!res.ok) {
       const body = (await res.text()).slice(0, 200);
       if ((res.status === 403 || res.status === 429) && /rate limit/i.test(body))
-        throw new Error("GitHub's limit for checks without a token was reached. An admin can add a read-only GitHub token in the Proof of Done settings, then press Check again.");
+        throw new Error(headers.Authorization
+          ? "GitHub's hourly limit for the token in use was reached. Press Check again in a few minutes; if it happens often, an admin can save a token of its own in the Proof of Done settings."
+          : "GitHub's limit for checks without a token was reached. An admin can add a read-only GitHub token in the Proof of Done settings, then press Check again.");
       if (res.status === 404) throw new Error(`GitHub repository not found or not readable: ${path.split("/").slice(2, 4).join("/")}. Check the repository in the Proof of Done settings, and add a read-only GitHub token there if it is private.`);
       throw new Error(`GitHub ${res.status} for ${path}: ${body}`);
     }
@@ -45,18 +47,55 @@ async function pages(get, path, max = 3) {
   return all;
 }
 
-// CI results for a commit: check runs (GitHub Actions and most apps), or the older commit statuses some CI services still use.
+// Two GitHub Actions workflows can each have a job with the same name: the workflow file tells them apart. A
+// workflow run twice on one commit (push and pull_request) keeps the same file, so it still counts once.
+async function workflowOf(get, repo, sha, runs) {
+  const suites = new Map();
+  for (const r of runs) suites.set(r.name, new Set([...(suites.get(r.name) ?? []), r.check_suite?.id]));
+  if (![...suites.values()].some((ids) => ids.size > 1)) return () => "";
+  try {
+    const { workflow_runs = [] } = await get(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
+    const files = new Map(workflow_runs.map((w) => [w.check_suite_id, w.path ?? w.name ?? ""]));
+    return (r) => files.get(r.check_suite?.id) ?? "";
+  } catch {
+    return () => "";
+  }
+}
+
+// CI results for a commit: check runs (GitHub Actions and most apps) and commit statuses (Jenkins and other
+// services that still report that way). Both count: a failed status next to a green check run is still a failure.
 async function checksOf(get, repo, sha) {
-  const runs = await pages(get, `/repos/${repo}/commits/${sha}/check-runs`, 1);
+  const runs = await pages(get, `/repos/${repo}/commits/${sha}/check-runs`, 10);
+  const workflow = await workflowOf(get, repo, sha, runs);
   // A workflow on both push and pull_request runs the same check twice on one commit: keep the latest run of each.
   const latest = new Map();
   for (const r of runs) {
-    const seen = latest.get(r.name);
-    if (!seen || (r.started_at ?? "") > (seen.started_at ?? "")) latest.set(r.name, r);
+    const id = `${workflow(r)}|${r.name}`;
+    const seen = latest.get(id);
+    if (!seen || (r.started_at ?? "") > (seen.started_at ?? "")) latest.set(id, r);
   }
-  if (runs.length) return [...latest.values()];
   const combined = await get(`/repos/${repo}/commits/${sha}/status`);
-  return (combined.statuses ?? []).map((s) => ({ name: s.context, html_url: s.target_url, status: s.state === "pending" ? "in_progress" : "completed", conclusion: s.state === "success" ? "success" : s.state === "pending" ? null : "failure" }));
+  const statuses = (combined.statuses ?? []).map((s) => ({ name: s.context, html_url: s.target_url, status: s.state === "pending" ? "in_progress" : "completed", conclusion: s.state === "success" ? "success" : s.state === "pending" ? null : "failure" }));
+  return [...latest.values(), ...statuses];
+}
+
+// An approval given before a test file changed did not see that change: it no longer counts. An approval of an
+// older commit still counts when nothing after it touched a test.
+async function freshReviews(get, repo, head, reviews) {
+  const changedTests = new Map();
+  const stale = async (from) => {
+    if (!changedTests.has(from)) {
+      const diff = await get(`/repos/${repo}/compare/${from}...${head}`).catch(() => null);
+      changedTests.set(from, !diff || (diff.files ?? []).some((f) => isTestFile(f.filename)) || (diff.files ?? []).length >= 300);
+    }
+    return changedTests.get(from);
+  };
+  const out = [];
+  for (const r of reviews ?? []) {
+    if (r.state === "APPROVED" && head && r.commit_id && r.commit_id !== head && (await stale(r.commit_id))) continue;
+    out.push(r);
+  }
+  return out;
 }
 
 /** Pull requests in `repo` ("owner/name") whose title or branch mentions `key`. `cache` (optional) keeps finished ones. */
@@ -75,6 +114,8 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
   for (const number of numbers) {
     const pr = known.get(number) ?? (await get(`/repos/${repo}/pulls/${number}`));
     if (!mentions(pr.title, key) && !mentions(pr.head?.ref, key)) continue;
+    // A pull request closed without merging is abandoned work, as Bitbucket's declined ones are: it is not checked.
+    if (pr.state === "closed" && !pr.merged_at) continue;
     const merged = Boolean(pr.merged_at);
     const details = await cachedDetails(cache, cacheKey("github", repo, pr.number, pr.head?.sha), merged, async () => {
       const files = await pages(get, `/repos/${repo}/pulls/${pr.number}/files`);
@@ -95,7 +136,7 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
         ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
       };
     }, async () => (await checksOf(get, repo, pr.head.sha)).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })));
-    const reviews = await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1);
+    const reviews = await freshReviews(get, repo, pr.head?.sha, await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1));
     prs.push({
       number: pr.number,
       url: pr.html_url,

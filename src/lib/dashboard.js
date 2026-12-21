@@ -13,6 +13,7 @@ const KIND_LABEL = {
   "ai-no-assertion": "AI-credited work with no new exact assertion",
   "no-review": "Test changes not reviewed",
   "no-pr": "No pull request",
+  "read-failed": "Pull requests could not be read",
 };
 const percent = (part, whole) => (whole ? Math.round((100 * part) / whole) : 0);
 

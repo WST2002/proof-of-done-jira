@@ -14,15 +14,6 @@ test("a checked project whose work no longer passes gets the warning note", () =
   assert.equal(afterDone({ done: false, repo: "acme/shop" }), "note");
 });
 
-test("a move to Done gets a receipt only when the Done check ran for it (projects with the check off get nothing)", async () => {
-  const { checkRanForMove } = await import("../src/lib/trigger.js");
-  const now = Date.parse("2026-12-21T12:00:00Z");
-  assert.equal(checkRanForMove({ checkedAt: "2026-12-21T11:59:55Z" }, now), true);
-  assert.equal(checkRanForMove({ checkedAt: "2026-12-21T10:00:00Z" }, now), false);
-  assert.equal(checkRanForMove(null, now), false);
-  assert.equal(checkRanForMove({}, now), false);
-});
-
 // Same rules as Forge storage for this call: FAIL_IF_EXISTS refuses a live key; the TTL is kept with the value.
 const storage = () => {
   const m = new Map();

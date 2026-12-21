@@ -170,7 +170,7 @@ function Overview() {
     invoke("overview").then(setO).catch((e) => setO({ ok: false, message: e.message }));
   }, []);
   if (!o) return <Loading label="Counting the checks" />;
-  if (!o.ok) return null;
+  if (!o.ok) return <Text>{`At a glance could not be counted${o.message ? ` (${o.message})` : ""}. Each project's Proof of Done dashboard still shows its checks.`}</Text>;
   return (
     <Stack space="space.100">
       <Heading size="small">At a glance</Heading>
@@ -297,6 +297,8 @@ function Admin() {
   const [tokenRound, setTokenRound] = useState(0);
   const [hasBbToken, setHasBbToken] = useState(false);
   const [problems, setProblems] = useState([]);
+  const [saveError, setSaveError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [saved, setSaved] = useState(false);
   const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -314,12 +316,13 @@ function Admin() {
       setReviewProjects(s.reviewProjects ?? "");
       setHasToken(s.hasToken);
       setHasBbToken(s.hasBitbucketToken);
-    });
+    }).catch((e) => setLoadError(e.message));
   }, []);
 
   const save = async (clearToken = false) => {
     setBusy(true);
     setSaved(false);
+    setSaveError("");
     try {
       const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, reviewProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
       setProblems(r.problems);
@@ -334,12 +337,18 @@ function Admin() {
         setHasBbToken(r.hasBitbucketToken);
       }
     } catch (e) {
-      setProblems([`Nothing was saved (${e.message}). Press Save again.`]);
+      setProblems([]);
+      setSaveError(`Nothing was saved (${e.message}). Press Save again.`);
     } finally {
       setBusy(false);
     }
   };
 
+  if (loadError) return (
+    <SectionMessage appearance="error" title="The settings could not be read">
+      <Text>{`${loadError}. Reload the page to try again.`}</Text>
+    </SectionMessage>
+  );
   if (repos === null || demoState === null) return <Loading label="Loading settings" />;
 
   return (
@@ -410,7 +419,11 @@ function Admin() {
           </Button>
         ) : null}
       </Inline>
-      {problems.length ? (
+      {saveError ? (
+        <SectionMessage appearance="error" title="Not saved">
+          <Text>{saveError}</Text>
+        </SectionMessage>
+      ) : problems.length ? (
         <SectionMessage appearance="error" title="Not saved">
           <Text>{problems.length === 1 ? "Fix the field marked in red above, then press Save again." : `Fix the ${problems.length} problems marked in red above, then press Save again.`}</Text>
         </SectionMessage>

@@ -14,7 +14,7 @@ import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
-import { afterDone, checkRanForMove, claimMove } from "./lib/trigger.js";
+import { afterDone, claimMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
 import { fixTask, pickIssueType, fixTaskNote } from "./lib/fixtask.js";
@@ -25,6 +25,7 @@ const TOKEN = "github-token";
 const BB_TOKEN = "bitbucket-token";
 // Overrides live in app storage (only this app can write it), keyed by work item.
 const overrideKey = (key) => `override:${key}`;
+const validatedKey = (key) => `validated:${key}`;
 const FIX = "proof-of-done-fix";
 
 async function settings() {
@@ -96,6 +97,9 @@ async function strictEvaluate(key) {
 
 export async function validate({ issue }) {
   const v = await check(issue.key);
+  // Marks this move as checked, so the Done trigger leaves its receipt only for moves the validator let through
+  // (a panel check followed by a move through a transition without the check gets no comment).
+  if (v.done) await kvs.set(validatedKey(issue.key), { at: v.checkedAt }, { ttl: { value: 10, unit: "MINUTES" } });
   return { result: v.done, errorMessage: flagText(v, issue.key) };
 }
 
@@ -109,7 +113,8 @@ export async function onIssueUpdated(event) {
   const labels = items.find((i) => i.field === "labels");
   if (key && !moved && labels) {
     const { skipLabel } = await settings();
-    const has = (s) => Boolean(skipLabel) && ` ${s ?? ""} `.includes(` ${skipLabel} `);
+    // Labels compare without case, as the check itself does.
+    const has = (s) => Boolean(skipLabel) && ` ${s ?? ""} `.toLowerCase().includes(` ${skipLabel.toLowerCase()} `);
     if (has(labels.fromString) === has(labels.toString)) return;
     const saved = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
     if (!saved.ok) return;
@@ -123,9 +128,10 @@ export async function onIssueUpdated(event) {
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
-  const last = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
-  if (!checkRanForMove(last.ok ? (await last.json()).value : null)) return;
+  // Only a move the Done check let through gets a comment: a project with the check off, or a transition without it, gets none.
+  if (!(await kvs.get(validatedKey(key)))) return;
   if (!(await claimMove(kvs, key))) return;
+  await kvs.delete(validatedKey(key));
   const v = await check(key);
   const action = afterDone(v);
   if (!action) return;
@@ -233,7 +239,8 @@ resolver.define("override", async ({ payload, context }) => {
   if (!granted.ADMINISTER_PROJECTS?.havePermission && !granted.ADMINISTER?.havePermission) return { ok: false, message: `Only a Jira admin or an admin of project ${project} can override Proof of Done.` };
   const v = await evaluate(key);
   if (v.done) return { ok: false, message: "Nothing to override: the check passes." };
-  if (!v.prs.length) return { ok: false, message: "Nothing to override: no pull request is linked. Use the no-code label for work without code." };
+  // No pull request read: either none is linked, or the host could not be read (then its own reason is the answer).
+  if (!v.prs.length) return { ok: false, message: v.problems?.some((p) => p.kind === "no-pr") ? "Nothing to override: no pull request is linked. Use the no-code label for work without code." : `Nothing to override yet: ${v.message}` };
   const saved = { accountId: context.accountId, at: new Date().toISOString(), reason: String(payload.reason).trim(), shas: v.prs.map((p) => p.sha) };
   await kvs.set(overrideKey(key), saved);
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/comment`, {
@@ -250,7 +257,7 @@ resolver.define("fixTask", async ({ context }) => {
   const key = context.extension.issue.key;
   const v = await evaluate(key);
   if (v.done) return { ok: false, message: "Nothing to fix: the check passes." };
-  if (!v.prs.length) return { ok: false, message: "No pull request is linked yet, so there is nothing to fix in code." };
+  if (!v.prs.length) return { ok: false, message: v.problems?.some((p) => p.kind === "no-pr") ? "No pull request is linked yet, so there is nothing to fix in code." : v.message };
   const shas = v.prs.map((p) => p.sha).join(",");
   const prev = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { headers: { Accept: "application/json" } });
   const last = prev.ok ? (await prev.json()).value : null;

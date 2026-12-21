@@ -178,7 +178,7 @@ function Dashboard() {
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Button onClick={load}>Refresh</Button>
         <Text color="color.text.subtle">
-          {`Latest ${d.shown} work items.`}
+          {`Latest ${d.shown} work item${d.shown === 1 ? "" : "s"}.`}
           {c.unchecked ? ` ${c.unchecked} not checked yet: a work item is checked when its Proof of Done panel opens or when it moves to Done.` : ""}
         </Text>
       </Inline>
