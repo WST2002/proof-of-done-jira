@@ -999,16 +999,16 @@ const pytestForm = (text) => PYTEST_FORMS.reduce((t, [re, to]) => t.replace(re, 
 // that page): a changed expectation, not a looser check of the same one.
 const ABSENT_CHECK = /\.(?:toHaveCount|toHaveLength)\(\s*0\s*\)|\.(?:toBeNull|toBeUndefined|toBeFalsy)\(\s*\)|\.not\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined)\(\s*\)|\.toBeHidden\(\s*\)/;
 const PRESENT_CHECK = /\.(?:toBeVisible|toBeInTheDocument|toBeAttached|toBeDefined|toBeTruthy)\(\s*\)/;
-// Rust bools are bools: assert_eq!(x, false) and assert!(!x) are the same check.
+// Rust bools are bools: assert_eq!(x, false) and assert!(!x) are the same exact check. With the other value it expects the
+// opposite outcome, an exact check all the same.
 function rustSameBool(text, removed) {
-  const now = /^\s*assert!\(\s*(!?)\s*(.+?)\s*(?:,.*)?\)\s*;?\s*$/.exec(text);
+  const now = /^\s*assert!\(\s*!?\s*(.+?)\s*(?:,.*)?\)\s*;?\s*$/.exec(text);
   if (!now) return false;
-  const want = now[1] ? "false" : "true";
   return removed.some((r) => {
-    const c = callArgs(r.text, /\bassert_eq!\(/);
+    const c = callArgs(r.text, /\bassert_(?:eq|ne)!\(/);
     if (!c || c.args.length < 2) return false;
     const [a, b] = c.args.map((x) => squash(x));
-    return (a === squash(now[2]) && b === want) || (b === squash(now[2]) && a === want);
+    return (a === squash(now[1]) && /^(?:true|false)$/.test(b)) || (b === squash(now[1]) && /^(?:true|false)$/.test(a));
   });
 }
 
