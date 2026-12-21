@@ -343,17 +343,14 @@ resolver.define("timeline", async ({ payload, context }) => {
 
 resolver.define("overview", admin(async () => {
   try {
-    // Same counting as each project's dashboard, so the two pages show the same numbers.
-    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
+    // Same counting as each project's dashboard (its 100 most recently updated work items), so the two pages show the
+    // same numbers. A site-wide read finds the projects with checks; each of them is then read as its dashboard reads it,
+    // so a busy site does not leave a project short.
     const { config } = await settings();
-    // Each project's dashboard reads its 100 most recently updated work items, so only those count here too.
-    const seen = new Map();
-    const newest = issues.filter((i) => {
-      const p = i.key.split("-")[0];
-      seen.set(p, (seen.get(p) ?? 0) + 1);
-      return seen.get(p) <= 100;
-    });
-    return { ok: true, projects: byProject(newest, (project) => Boolean(repoFor(config, `${project}-1`))) };
+    const recent = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
+    const keys = [...new Set([...recent.filter((i) => i.record).map((i) => i.key.split("-")[0]), ...Object.keys(config.projects ?? {})])].slice(0, 30);
+    const perProject = await Promise.all(keys.map((k) => recentIssues("asApp", `project = "${k}" ORDER BY updated DESC`).catch(() => [])));
+    return { ok: true, projects: byProject(perProject.flat(), (project) => Boolean(repoFor(config, `${project}-1`))) };
   } catch (e) {
     return { ok: false, message: e.message };
   }

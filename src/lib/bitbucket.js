@@ -46,6 +46,19 @@ async function all(get, url, max = 3) {
   return items;
 }
 
+// The statuses of a pull request can cover older commits too: only the head commit's count (when they name a commit),
+// and a build reported again (a rerun) counts once, at its latest state.
+export function latestStatuses(statuses, head) {
+  const onHead = statuses.filter((s) => !s.commit?.hash || !head || head.startsWith(s.commit.hash) || s.commit.hash.startsWith(head));
+  const latest = new Map();
+  for (const s of onHead.length ? onHead : statuses) {
+    const id = s.key || s.name;
+    const seen = latest.get(id);
+    if (!seen || (s.updated_on ?? s.created_on ?? "") > (seen.updated_on ?? seen.created_on ?? "")) latest.set(id, s);
+  }
+  return [...latest.values()];
+}
+
 /** Pull requests in `repo` ("workspace/name") whose title or source branch mentions `key`. */
 export async function linkedBitbucketPullRequests({ fetch, token, repo, key, cache }) {
   const get = client(fetch, token);
@@ -67,7 +80,7 @@ export async function linkedBitbucketPullRequests({ fetch, token, repo, key, cac
         diff,
         ai: detectAI(commits.map((c) => ({ message: c.message, author: c.author?.user?.nickname ?? c.author?.raw }))),
       };
-    }, async () => (await all(get, `${base}/${pr.id}/statuses?pagelen=50`)).map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })));
+    }, async () => latestStatuses(await all(get, `${base}/${pr.id}/statuses?pagelen=50`), pr.source?.commit?.hash).map((s) => ({ name: s.name || s.key, url: s.url, ...(STATUS[s.state] ?? { status: "completed", conclusion: String(s.state).toLowerCase() }) })));
     prs.push({
       number: pr.id,
       url: pr.links?.html?.href ?? `https://bitbucket.org/${repo}/pull-requests/${pr.id}`,
