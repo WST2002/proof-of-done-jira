@@ -29,18 +29,19 @@ export function checkRecord(v, at = new Date()) {
 // The record is saved on the work item, where anyone who can edit it could also write it. The app signs what it saves,
 // and the dashboard trusts only a record whose signature matches, so a hand-written "passed" is never shown as ready.
 const canonical = (x) => (Array.isArray(x) ? `[${x.map(canonical).join(",")}]` : x && typeof x === "object" ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical(x[k])}`).join(",")}}` : JSON.stringify(x ?? null));
-const signature = (record, secret) => createHmac("sha256", secret).update(canonical(record)).digest("hex");
+// The work item key is signed too, so a record cannot be copied from one work item to another.
+const signature = (record, secret, key) => createHmac("sha256", secret).update(`${key}\n${canonical(record)}`).digest("hex");
 
-/** `record` with its signature, for saving on the work item. */
-export function signRecord(record, secret) {
-  return { ...record, sig: signature(record, secret) };
+/** `record` with its signature, for saving on work item `key`. */
+export function signRecord(record, secret, key) {
+  return { ...record, sig: signature(record, secret, key) };
 }
 
 /** The saved record without its signature, or null when it was not written by the app (or was changed since). */
-export function verifiedRecord(saved, secret) {
+export function verifiedRecord(saved, secret, key) {
   if (!saved || typeof saved !== "object" || typeof saved.sig !== "string") return null;
   const { sig, ...record } = saved;
-  const want = Buffer.from(signature(record, secret), "hex");
+  const want = Buffer.from(signature(record, secret, key), "hex");
   const got = Buffer.from(sig, "hex");
   return got.length === want.length && timingSafeEqual(got, want) ? record : null;
 }
