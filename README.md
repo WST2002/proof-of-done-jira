@@ -104,7 +104,7 @@ Some changes are shown as a heads-up, not a block, because they are often delibe
 - **Override with a reason** for the rare wrong block, kept on the work item.
 - **Warn first, block later:** list a project under **Warn only** in settings and a failed check lets the work item reach Done with a warning receipt that says what would have blocked it. Take the project off the list to switch on blocking once the team trusts the catches.
 - **A person reads the test changes:** list a project under **Review required when tests change** in settings, and a pull request that changes a test needs an approval from someone other than its author (a GitHub review or a Bitbucket approval) before Done.
-- **No-code work** (design, research, a meeting) carries the label `no-code` and skips the check.
+- **No-code work** (design, research, a meeting) carries the label `no-code` and skips the check. Once a pull request mentions the work item, the label no longer counts and the pull request is checked as usual.
 - **AI agents can ask too:** Rovo agent and MCP tools (`check-done`, `get-test-evidence`, `get-test-timeline`).
 - **Bitbucket merge check:** the same rules on the pull request, before merge.
 - **Light on API limits:** the files and diff of a merged pull request never change, so they are read once and kept for 30 days. CI results, approvals and open pull requests are always read fresh, so a re-run of CI or a new approval counts at once.
@@ -140,7 +140,7 @@ You need to be a Jira admin on the site. Nothing is downloaded or installed on y
    - To stop, pick the project again and press **Turn it off for this project**: only Proof of Done's own rules are taken out of the workflow.
    - **Apply** works on company-managed projects. In a team-managed project, add its repository line first, then add the check by hand: its **Space settings** (in the ••• menu next to its name; Project settings on older sites) → Work types → pick a work type → Edit workflow → Add Rule → **Validate details** tab → **Proof of Done** → **Select**. Choose a transition into Done and press **Add**; do this for every transition that ends in Done. Then press **Update workflow** and **Save** (if Jira asks which work types to use the workflow for, keep them all). If your work types have different workflows, do this for each one.
 6. **Link your pull requests.** Put the work item key in the pull request title or branch name, for example `SHOP-12: fix checkout total` or branch `SHOP-12-checkout`.
-7. **Work with no code** (design, research, a meeting): add the label `no-code` to the work item and it moves to Done without a pull request. You can rename that label on the settings page.
+7. **Work with no code** (design, research, a meeting): add the label `no-code` to the work item and it moves to Done without a pull request. The label counts only while no pull request mentions the work item. You can rename that label on the settings page.
 
 <p align="center"><img src="media/shot-settings.png" alt="Proof of Done settings in Jira: one line per Jira project, written KEY=repository" width="760"></p>
 
