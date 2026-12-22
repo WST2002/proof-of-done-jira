@@ -15,7 +15,8 @@ import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
 import { afterDone, claimMove } from "./lib/trigger.js";
-import { checkRecord } from "./lib/record.js";
+import { checkRecord, signRecord, verifiedRecord } from "./lib/record.js";
+import { randomBytes } from "node:crypto";
 import { summarize, byProject } from "./lib/dashboard.js";
 import { fixTask, pickIssueType, fixTaskNote } from "./lib/fixtask.js";
 import { parseRepos, formatRepos, repoFor, skipReason, noCodeSkip, checkSkipLabel, DEFAULT_SKIP_LABEL, issueKeyOf, hostOf, adminOnly, jiraAdminRefusal } from "./lib/config.js";
@@ -52,6 +53,16 @@ async function issueFields(key) {
 
 // The result is saved on the work item, so a workflow condition can hide Done while the last check failed,
 // and the project dashboard can list every block, catch and override.
+// The key the app signs saved records with: made once, kept in app storage, never on a work item.
+const RECORD_KEY = "record-signing-key";
+async function recordKey() {
+  const have = await kvs.getSecret(RECORD_KEY);
+  if (have) return have;
+  const made = randomBytes(32).toString("hex");
+  await kvs.setSecret(RECORD_KEY, made);
+  return made;
+}
+
 async function remember(key, v) {
   // An outage (GitHub down, say) is not a result: keep the last real one, so the dashboard does not lose its catches.
   // A 404, a rate limit or a change too large to read is a real block and is saved.
@@ -59,7 +70,7 @@ async function remember(key, v) {
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(checkRecord(v)),
+    body: JSON.stringify(signRecord(checkRecord(v), await recordKey())),
   }).catch(() => {});
   return v;
 }
@@ -304,14 +315,32 @@ async function recentIssues(as, jql, pages = 1) {
     nextPageToken = res.nextPageToken;
     if (!nextPageToken) break;
   }
-  return issues.map((i) => ({
-    key: i.key,
-    summary: i.fields?.summary ?? "",
-    status: i.fields?.status?.name ?? "",
-    statusCategory: i.fields?.status?.statusCategory?.key ?? "",
-    record: i.properties?.["proof-of-done"] ?? null,
+  const secret = await recordKey();
+  const rows = issues.map((i) => {
+    const saved = i.properties?.["proof-of-done"] ?? null;
+    return {
+      key: i.key,
+      summary: i.fields?.summary ?? "",
+      status: i.fields?.status?.name ?? "",
+      statusCategory: i.fields?.status?.statusCategory?.key ?? "",
+      saved,
+      record: verifiedRecord(saved, secret),
+    };
+  });
+  // A saved record the app did not sign (written by hand, or saved before records were signed) is checked again,
+  // a few per page load, so the dashboard shows only results the app itself reached.
+  const unsigned = rows.filter((r) => r.saved && !r.record).slice(0, RECHECKS_PER_LOAD);
+  await Promise.all(unsigned.map(async (r) => {
+    try {
+      const v = await check(r.key);
+      if (!v.readFailed) r.record = checkRecord(v, new Date(v.checkedAt));
+    } catch (e) {
+      console.error(`Re-check of ${r.key} for the dashboard failed: ${e.message}`);
+    }
   }));
+  return rows.map(({ saved, ...r }) => r);
 }
+const RECHECKS_PER_LOAD = 8;
 
 resolver.define("dashboard", async ({ context }) => {
   const project = context.extension?.project?.key;
