@@ -70,7 +70,7 @@ async function remember(key, v) {
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(signRecord(checkRecord(v), await recordKey())),
+    body: JSON.stringify(signRecord(checkRecord(v), await recordKey(), key)),
   }).catch(() => {});
   return v;
 }
@@ -324,7 +324,7 @@ async function recentIssues(as, jql, pages = 1) {
       status: i.fields?.status?.name ?? "",
       statusCategory: i.fields?.status?.statusCategory?.key ?? "",
       saved,
-      record: verifiedRecord(saved, secret),
+      record: verifiedRecord(saved, secret, i.key),
     };
   });
   // A saved record the app did not sign (written by hand, or saved before records were signed) is checked again,
