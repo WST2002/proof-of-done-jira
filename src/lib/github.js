@@ -23,7 +23,9 @@ function client(fetch, token) {
     if (!res.ok) {
       const body = (await res.text()).slice(0, 200);
       if ((res.status === 403 || res.status === 429) && /rate limit/i.test(body))
-        throw new Error("GitHub's limit for checks without a token was reached. An admin can add a read-only GitHub token in the Proof of Done settings, then press Check again.");
+        throw new Error(headers.Authorization
+          ? "GitHub's hourly limit for the token in use was reached. Press Check again in a few minutes; if it happens often, an admin can save a token of its own in the Proof of Done settings."
+          : "GitHub's limit for checks without a token was reached. An admin can add a read-only GitHub token in the Proof of Done settings, then press Check again.");
       if (res.status === 404) throw new Error(`GitHub repository not found or not readable: ${path.split("/").slice(2, 4).join("/")}. Check the repository in the Proof of Done settings, and add a read-only GitHub token there if it is private.`);
       throw new Error(`GitHub ${res.status} for ${path}: ${body}`);
     }
@@ -45,18 +47,62 @@ async function pages(get, path, max = 3) {
   return all;
 }
 
-// CI results for a commit: check runs (GitHub Actions and most apps), or the older commit statuses some CI services still use.
+// Two GitHub Actions workflows can each have a job with the same name: the workflow file tells them apart. A
+// workflow run twice on one commit (push and pull_request) keeps the same file, so it still counts once.
+async function workflowOf(get, repo, sha, runs) {
+  const suites = new Map();
+  for (const r of runs) suites.set(r.name, new Set([...(suites.get(r.name) ?? []), r.check_suite?.id]));
+  if (![...suites.values()].some((ids) => ids.size > 1)) return () => "";
+  try {
+    const { workflow_runs = [] } = await get(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
+    const files = new Map(workflow_runs.map((w) => [w.check_suite_id, w.path ?? w.name ?? ""]));
+    return (r) => files.get(r.check_suite?.id) ?? "";
+  } catch {
+    return () => "";
+  }
+}
+
+// CI results for a commit: check runs (GitHub Actions and most apps) and commit statuses (Jenkins and other
+// services that still report that way). Both count: a failed status next to a green check run is still a failure.
 async function checksOf(get, repo, sha) {
-  const runs = await pages(get, `/repos/${repo}/commits/${sha}/check-runs`, 1);
+  const runs = await pages(get, `/repos/${repo}/commits/${sha}/check-runs`, 10);
+  const workflow = await workflowOf(get, repo, sha, runs);
   // A workflow on both push and pull_request runs the same check twice on one commit: keep the latest run of each.
   const latest = new Map();
   for (const r of runs) {
-    const seen = latest.get(r.name);
-    if (!seen || (r.started_at ?? "") > (seen.started_at ?? "")) latest.set(r.name, r);
+    const id = `${workflow(r)}|${r.name}`;
+    const seen = latest.get(id);
+    if (!seen || (r.started_at ?? "") > (seen.started_at ?? "")) latest.set(id, r);
   }
-  if (runs.length) return [...latest.values()];
   const combined = await get(`/repos/${repo}/commits/${sha}/status`);
-  return (combined.statuses ?? []).map((s) => ({ name: s.context, html_url: s.target_url, status: s.state === "pending" ? "in_progress" : "completed", conclusion: s.state === "success" ? "success" : s.state === "pending" ? null : "failure" }));
+  const statuses = (combined.statuses ?? []).map((s) => ({ name: s.context, html_url: s.target_url, status: s.state === "pending" ? "in_progress" : "completed", conclusion: s.state === "success" ? "success" : s.state === "pending" ? null : "failure" }));
+  return [...latest.values(), ...statuses];
+}
+
+// An approval given before a test file of this pull request changed did not see that change: it no longer counts. An
+// approval of an older commit still counts when nothing after it touched a test. Test files that came in only by merging the
+// main branch into this one (GitHub's Update branch) are not this pull request's change. A commit that is gone (a force
+// push) cannot be compared, so its approval no longer counts; any other read failure is reported, never taken for a stale review.
+async function freshReviews(get, repo, head, reviews, prFiles) {
+  const ours = new Set(prFiles ?? []);
+  const changedTests = new Map();
+  const stale = async (from) => {
+    if (!changedTests.has(from)) {
+      const diff = await get(`/repos/${repo}/compare/${from}...${head}`).catch((e) => {
+        if (/not found or not readable/.test(e.message)) return null;
+        throw e;
+      });
+      const files = diff?.files ?? [];
+      changedTests.set(from, !diff || files.some((f) => isTestFile(f.filename) && (!ours.size || ours.has(f.filename))) || files.length >= 300);
+    }
+    return changedTests.get(from);
+  };
+  const out = [];
+  for (const r of reviews ?? []) {
+    if (r.state === "APPROVED" && head && r.commit_id && r.commit_id !== head && (await stale(r.commit_id))) continue;
+    out.push(r);
+  }
+  return out;
 }
 
 /** Pull requests in `repo` ("owner/name") whose title or branch mentions `key`. `cache` (optional) keeps finished ones. */
@@ -70,11 +116,17 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
   const known = new Map(recent.filter((p) => mentions(p.title, key) || mentions(p.head?.ref, key)).map((p) => [p.number, p]));
   const numbers = [...new Set([...known.keys(), ...(found.items ?? []).filter((i) => mentions(i.title, key)).map((i) => i.number)])];
   // Never check only some of the linked work: past the limit, Done is blocked with the reason.
-  if (numbers.length > MAX_PRS) throw new Error(`${numbers.length} pull requests mention ${key}; Proof of Done reads up to ${MAX_PRS}. Split the work item, or rename old pull requests that no longer belong to it.`);
+  // Pull requests closed without merging are abandoned work, as Bitbucket's declined ones are: they are not checked, so
+  // they do not count against the limit either. When every one is closed so, the work is still not merged: they are kept.
+  const abandoned = (p) => p.state === "closed" && !p.merged_at;
+  const live = numbers.filter((n) => !known.has(n) || !abandoned(known.get(n)));
+  const onlyAbandoned = live.length === 0;
+  if (live.length > MAX_PRS) throw new Error(`${live.length} pull requests mention ${key}; Proof of Done reads up to ${MAX_PRS}. Split the work item, or rename old pull requests that no longer belong to it.`);
   const prs = [];
   for (const number of numbers) {
     const pr = known.get(number) ?? (await get(`/repos/${repo}/pulls/${number}`));
     if (!mentions(pr.title, key) && !mentions(pr.head?.ref, key)) continue;
+    if (abandoned(pr) && !onlyAbandoned) continue;
     const merged = Boolean(pr.merged_at);
     const details = await cachedDetails(cache, cacheKey("github", repo, pr.number, pr.head?.sha), merged, async () => {
       const files = await pages(get, `/repos/${repo}/pulls/${pr.number}/files`);
@@ -82,7 +134,8 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
       // The files API leaves out the change of very large files. For a test file, read the whole pull request diff
       // instead; if even that lacks it, the test change cannot be called honest, so Done is blocked with the reason.
       const unreadable = files.find((f) => f.status !== "removed" && f.patch === undefined && isTestFile(f.filename) && f.changes > 0);
-      let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : ""}--- a/${f.filename}\n+++ b/${f.filename}\n${f.patch ?? ""}\n`).join("");
+      // Written as git writes it, so a new or deleted file reads as one (a deleted test file, a module-wide skip in a new file).
+      let diff = files.map((f) => `diff --git a/${f.filename} b/${f.filename}\n${f.status === "removed" ? "deleted file mode 100644\n" : f.status === "added" ? "new file mode 100644\n" : ""}--- ${f.status === "added" ? "/dev/null" : `a/${f.filename}`}\n+++ ${f.status === "removed" ? "/dev/null" : `b/${f.filename}`}\n${f.patch ?? ""}\n`).join("");
       if (unreadable) {
         diff = await pullRequestDiff({ fetch, token, repo, number: pr.number });
         const part = diff.split(/^diff --git /m).find((d) => d.startsWith(`a/${unreadable.filename} `));
@@ -95,7 +148,7 @@ export async function linkedPullRequests({ fetch, token, repo, key, cache }) {
         ai: detectAI([{ message: "", author: pr.user?.login }, ...commits.map((c) => ({ message: c.commit?.message, author: c.author?.login }))]),
       };
     }, async () => (await checksOf(get, repo, pr.head.sha)).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url ?? c.details_url })));
-    const reviews = await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1);
+    const reviews = await freshReviews(get, repo, pr.head?.sha, await pages(get, `/repos/${repo}/pulls/${pr.number}/reviews`, 1), details.files);
     prs.push({
       number: pr.number,
       url: pr.html_url,
@@ -178,12 +231,16 @@ export async function unreadableRepos({ fetch, tokens, repos }) {
   const base = { Accept: "application/vnd.github+json", "User-Agent": "proof-of-done-jira", "X-GitHub-Api-Version": "2022-11-28" };
   const missing = [];
   for (const repo of repos) {
+    // Readable when any token (or no token) reads it; missing when some answer was 404 and none read it. A rate limit or a
+    // bad token alone says nothing about the repository.
     let ok = false;
+    let notFound = false;
     for (const token of [...tokens.filter(Boolean), null]) {
       const res = await fetch(`${API}/repos/${repo}`, { headers: token ? { ...base, Authorization: `Bearer ${token}` } : base });
-      if (res.status !== 404) { ok = true; break; }
+      if (res.ok) { ok = true; break; }
+      if (res.status === 404) notFound = true;
     }
-    if (!ok) missing.push(repo);
+    if (!ok && notFound) missing.push(repo);
   }
   return missing;
 }

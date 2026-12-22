@@ -1,5 +1,5 @@
 // The tests a piece of a file declares: where each one starts and ends, its name, and whether it was already turned off.
-import { depthOf, indentOf, withoutStrings } from "./text.js";
+import { depthOf, indentOf, strings, withoutStrings } from "./text.js";
 
 export const ANNOTATION = /^\s*(?:@|#\[|\[[A-Z]\w*(?:\s*\(.*\))?\]\s*$)/;
 const ATTRIBUTED = new Set(["java", "kt", "groovy", "cs", "rs", "swift", "php"]);
@@ -97,8 +97,15 @@ export function testsIn(lines, P) {
   return out;
 }
 
-export const before = (hunk) => hunk.lines.filter((l) => l.sign !== "+");
-export const after = (hunk) => hunk.lines.filter((l) => l.sign !== "-");
+// Each side of a hunk is read by many rules: worked out once per list of lines (a rule that settles lines puts in a new list).
+const sides = new WeakMap();
+const side = (hunk, drop) => {
+  let seen = sides.get(hunk.lines);
+  if (!seen) sides.set(hunk.lines, (seen = {}));
+  return (seen[drop] ??= Object.freeze(hunk.lines.filter((l) => l.sign !== drop)));
+};
+export const before = (hunk) => side(hunk, "+");
+export const after = (hunk) => side(hunk, "-");
 
 /** Tests a hunk takes out and puts in. One on both sides under the same name was edited, not removed. */
 export function testChanges(hunk) {
@@ -115,4 +122,20 @@ export function testChanges(hunk) {
     });
   };
   return { removed: only(was, now), added: only(now, was) };
+}
+
+// The test a line belongs to: a test opened just below it (a decorator, @Disabled) or the one it sits in. Undefined at file level.
+const TEST_NAME = /\b(?:def|func|fn|function)\s+(\w+)|\b(?:it|test|It|Specify|Entry|specify|scenario)(?:\.\w+)*\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/;
+export function testNameNear(view, i, P) {
+  const nameOf = (k) => {
+    const m = TEST_NAME.exec(view[k].text);
+    return m ? m.slice(1).find((x) => x !== undefined) : strings(view[k + 1]?.text ?? "")[0];
+  };
+  if (i < 0) return undefined;
+  if (P.test.test(view[i].text)) return nameOf(i);
+  // A decorator or annotation (@pytest.mark.skip, #[ignore]) belongs to the test right below it, at its own indent; a line inside
+  // a test body sits deeper than the next test's opener and belongs to the test above.
+  for (let k = i + 1; k < Math.min(view.length, i + 5); k++) if (P.test.test(view[k].text) && indentOf(view[k].text) >= indentOf(view[i].text)) return nameOf(k);
+  for (let k = i - 1; k >= Math.max(0, i - 60); k--) if (P.test.test(view[k].text) && indentOf(view[k].text) < indentOf(view[i].text)) return nameOf(k);
+  return undefined;
 }

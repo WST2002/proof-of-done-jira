@@ -4,6 +4,7 @@ import ForgeReconciler, { Button, Checkbox, Code, ErrorMessage, Heading, HelperM
 import { Loading } from "./loading.jsx";
 import { invoke } from "@forge/bridge";
 import { DEMO_ITEMS, DEMO_KEY } from "../lib/demo.js";
+import { orderProjects } from "../lib/picker.js";
 
 // What to do right after setup, so the first check is one step away.
 function TryIt({ project }) {
@@ -54,6 +55,7 @@ function Setup({ refresh }) {
   // What Apply is doing, kept apart from `off`: the re-read after Apply resets `off` while the label is still shown.
   const [applying, setApplying] = useState("");
   const [turnedOff, setTurnedOff] = useState("");
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
     invoke("projects").then((list) => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]));
@@ -95,7 +97,7 @@ function Setup({ refresh }) {
     if (off && !failed) setTurnedOff(name);
   };
 
-  const options = (projects ?? []).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
+  const options = orderProjects(projects ?? [], typed).map((p) => ({ label: `${p.name} · ${p.key}`, value: p.key }));
   const plans = preview?.plans ?? [];
   const changing = plans.filter((p) => p.lines.length);
   const company = preview?.ok && !preview.teamManaged;
@@ -105,7 +107,7 @@ function Setup({ refresh }) {
       <Heading size="small">Step 2: Turn it on for a project</Heading>
       <Text>Pick a project to see its status and what turning it on changes. When someone moves a work item to Done, the check runs and a failed check refuses the move with the reason.</Text>
       <Label labelFor="project">Project</Label>
-      <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
+      <Select inputId="project" options={options} value={options.find((o) => o.value === project) ?? null} onChange={(o) => o && look(o.value)} onInputChange={(text) => setTyped(text ?? "")} isLoading={projects === null} isDisabled={busy} placeholder="Choose a project, or type its name or key" />
       {busy ? <Loading label={applying || "Reading the workflow"} /> : null}
       {turnedOff ? <SectionMessage appearance="information" title={`Proof of Done is off for ${turnedOff}`}><Text>Work items there move to Done without a check. Apply below turns it on again.</Text></SectionMessage> : null}
       {problem ? <SectionMessage appearance="error" title="Could not update the workflow"><Text>{problem}</Text></SectionMessage> : null}
@@ -168,7 +170,7 @@ function Overview() {
     invoke("overview").then(setO).catch((e) => setO({ ok: false, message: e.message }));
   }, []);
   if (!o) return <Loading label="Counting the checks" />;
-  if (!o.ok) return null;
+  if (!o.ok) return <Text>{`At a glance could not be counted${o.message ? ` (${o.message})` : ""}. Each project's Proof of Done dashboard still shows its checks.`}</Text>;
   return (
     <Stack space="space.100">
       <Heading size="small">At a glance</Heading>
@@ -179,9 +181,11 @@ function Overview() {
             {`: ${p.checked} checked · ${p.ready} ready · ${p.blocked} blocked now · ${p.caught} with tests changed to pass · ${p.overridden} overridden${p.overridden ? ` (${p.overrideRate}% of all blocks)` : ""}${p.warned ? ` · ${p.warned} warn only` : ""}${p.noCode ? ` · ${p.noCode} no code` : ""}`}
           </Text>
         ))
-      ) : (
+      ) : o.unread?.length ? null : (
         <Text>No work item was checked yet. A check runs when someone opens a work item, or moves it to Done, in a project where Proof of Done is on (Step 2 shows which).</Text>
       )}
+      {o.unread?.length ? <Text>{`Not counted this time (Jira did not answer): ${o.unread.join(", ")}. Their dashboards still show their checks.`}</Text> : null}
+      {o.more > 0 ? <Text>{`${o.more} more ${o.more === 1 ? "project" : "projects"} with checks: see each project's Proof of Done dashboard.`}</Text> : null}
       <HelperMessage>Every block, catch and override of a project: open the project, then its Proof of Done dashboard tab (under More if the tabs are full).</HelperMessage>
     </Stack>
   );
@@ -295,6 +299,8 @@ function Admin() {
   const [tokenRound, setTokenRound] = useState(0);
   const [hasBbToken, setHasBbToken] = useState(false);
   const [problems, setProblems] = useState([]);
+  const [saveError, setSaveError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [saved, setSaved] = useState(false);
   const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -312,12 +318,13 @@ function Admin() {
       setReviewProjects(s.reviewProjects ?? "");
       setHasToken(s.hasToken);
       setHasBbToken(s.hasBitbucketToken);
-    });
+    }).catch((e) => setLoadError(e.message));
   }, []);
 
   const save = async (clearToken = false) => {
     setBusy(true);
     setSaved(false);
+    setSaveError("");
     try {
       const r = await invoke("saveSettings", { repos, token, clearToken, skipLabel, warnProjects, reviewProjects, bitbucketToken: bbToken, clearBitbucketToken: clearToken });
       setProblems(r.problems);
@@ -332,12 +339,18 @@ function Admin() {
         setHasBbToken(r.hasBitbucketToken);
       }
     } catch (e) {
-      setProblems([`Nothing was saved (${e.message}). Press Save again.`]);
+      setProblems([]);
+      setSaveError(`Nothing was saved (${e.message}). Press Save again.`);
     } finally {
       setBusy(false);
     }
   };
 
+  if (loadError) return (
+    <SectionMessage appearance="error" title="The settings could not be read">
+      <Text>{`${loadError}. Reload the page to try again.`}</Text>
+    </SectionMessage>
+  );
   if (repos === null || demoState === null) return <Loading label="Loading settings" />;
 
   return (
@@ -408,7 +421,11 @@ function Admin() {
           </Button>
         ) : null}
       </Inline>
-      {problems.length ? (
+      {saveError ? (
+        <SectionMessage appearance="error" title="Not saved">
+          <Text>{saveError}</Text>
+        </SectionMessage>
+      ) : problems.length ? (
         <SectionMessage appearance="error" title="Not saved">
           <Text>{problems.length === 1 ? "Fix the field marked in red above, then press Save again." : `Fix the ${problems.length} problems marked in red above, then press Save again.`}</Text>
         </SectionMessage>

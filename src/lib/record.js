@@ -14,8 +14,10 @@ export function checkRecord(v, at = new Date()) {
     passed: Boolean(v.done),
     problems: problems.length,
     checkedAt: at.toISOString(),
-    kinds: [...new Set(problems.map((p) => p.kind))],
-    blocker: v.done && !v.warned ? "" : short(problems[0]?.text || v.message?.split("\n")[0], 260),
+    // A check that could not read the repository (rate limit, not found, too large) is a real block: it gets a kind
+    // of its own, so the dashboard does not take it for a work item saved before the project was set up.
+    kinds: problems.length ? [...new Set(problems.map((p) => p.kind))] : !v.done && v.repo ? ["read-failed"] : [],
+    blocker: v.done && !v.warned ? "" : short(problems[0]?.text || (v.warned ? v.reason ?? v.message?.split("\n")[1] : v.message?.split("\n")[0]), 260),
     caught,
     overridden: v.overridden ? { accountId: v.overridden.accountId, reason: short(v.overridden.reason, 200), at: v.overridden.at } : null,
     skipped: Boolean(v.skipped),

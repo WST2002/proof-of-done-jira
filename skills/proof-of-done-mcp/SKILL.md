@@ -33,8 +33,9 @@ Ask for the work item key (like `SHOP-12`) if it is missing. Never guess one.
 2. If not done, list each problem with the pull request, the file and line, the assertion before and after, and what to fix. Quote the tool's words for the evidence.
 3. If the tool says the key was not found, say so plainly. The work item may not exist or the person may not be allowed to see it.
 4. Never say a work item is done unless `check-done` returned `done: true`. A green CI run alone is not proof.
-5. If the result is "Done by a recorded override", say that it was overridden, by whom (if given) and the reason.
-6. Work that needs no code (design, research, a meeting) gets the project's no-code label on the Jira work item, not on the pull request. Suggest it only when no pull request is linked.
+5. `done: true` means the check passes, so the work item may move to Done. `jiraStatus` is where it is now: name that status, and never call the work item Done unless `jiraStatus` says so.
+6. If the result is "Let through by a recorded override", say that it was overridden, by whom (if given) and the reason.
+7. Work that needs no code (design, research, a meeting) gets the project's no-code label on the Jira work item, not on the pull request. Suggest it only when no pull request is linked.
 
 ## Example
 

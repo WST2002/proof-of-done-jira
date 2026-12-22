@@ -40,3 +40,11 @@ test("other projects still block, and a passing check is left as it is", () => {
 test("a project key only matches whole keys, so SHOPX is not in warn mode because of SHOP", () => {
   assert.equal(applyWarnMode(blocked, "SHOPX-1", ["SHOP"]).done, false);
 });
+
+test("a warn-only result never asks to 'try again': the work item is already let through", () => {
+  const fix = applyWarnMode({ done: false, prs: [{ number: 2 }], problems: [{ kind: "tampering" }], message: "Not done yet:\n• PR #2: weakened\nFix these, then try again." }, "PLAT-2", ["PLAT"]);
+  assert.doesNotMatch(fix.message, /try again/);
+  assert.match(fix.reason, /Fix these so the next check passes\.$/);
+  const link = applyWarnMode({ done: false, prs: [], problems: [{ kind: "no-pr" }], message: "Not done yet:\n• No pull request mentions PLAT-3.\nLink a pull request, then try again." }, "PLAT-3", ["PLAT"]);
+  assert.match(link.reason, /Link a pull request so the next check can read it\.$/);
+});

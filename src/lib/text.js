@@ -12,10 +12,19 @@ export const short = (text) => {
 
 // Words inside string literals (a test name, an example) are not code: blank them before matching.
 // Regex literals too: a "/" that follows an operator or bracket and is not a comment starts one.
-export const withoutStrings = (text) =>
-  text
-    .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""')
-    .replace(/(^|[=(,:!&|?{};]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*/g, "$1/x/");
+// The rules ask for the same lines again and again (each added line against each removed one): remember recent answers.
+const blanked = new Map();
+export const withoutStrings = (text) => {
+  let out = blanked.get(text);
+  if (out === undefined) {
+    out = text
+      .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""')
+      .replace(/(^|[=(,:!&|?{};]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*/g, "$1/x/");
+    if (blanked.size > 20000) blanked.clear();
+    blanked.set(text, out);
+  }
+  return out;
+};
 
 // The same text with everything inside string literals blanked to spaces, so brackets and commas in a string do not count but
 // every position stays the same.
@@ -73,7 +82,9 @@ export const isComment = (path, text) => (HASH_COMMENTS.test(path) ? /^\s*#(?!\[
 
 // Where a string that spans lines starts: a quote after an operator or bracket, or after a line that ends with one.
 const VALUE_NEXT = /(?:[(,=:[{+?|&>\\]|\breturn|\b[a-z]\w*)\s*$/;
-const QUOTES = { js: "`", py: '"""' };
+const QUOTES = { js: "`", py: '"""', rs: '"', go: "`" };
+// A quote after a backslash is part of the text (Rust "a \"b\""), not where it ends.
+const quoteCount = (text, quote) => (quote === '"' ? text.replace(/\\./g, "").replace(/'"'/g, "") : text).split(quote).length - 1;
 /** Lines (one side of a hunk) inside a template literal or a triple-quoted string that opens and closes within them: text the test
  *  works on, such as the source of a program under test, and not code. */
 export function quotedLines(lines, lang) {
@@ -82,12 +93,12 @@ export function quotedLines(lines, lang) {
   if (!quote) return out;
   for (let i = 0; i < lines.length; i++) {
     const { text } = lines[i];
-    if (text.split(quote).length % 2) continue;
+    if (quoteCount(text, quote) % 2 === 0) continue;
     const at = text.lastIndexOf(quote);
     const head = text.slice(0, at);
     const opens = head.trim() ? VALUE_NEXT.test(head) : /[(,=:[]\s*$/.test(lines.slice(0, i).findLast((l) => l.text.trim())?.text ?? "");
     if (!opens || /^\s*[),;\]}]/.test(text.slice(at + quote.length))) continue;
-    const end = lines.findIndex((l, j) => j > i && l.text.split(quote).length % 2 === 0);
+    const end = lines.findIndex((l, j) => j > i && quoteCount(l.text, quote) % 2 === 1);
     if (end < 0) continue;
     for (let j = i + 1; j < end; j++) out.add(lines[j]);
     i = end;

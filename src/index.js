@@ -1,11 +1,11 @@
 // Forge entry points. The workflow validator, the Rovo agent action and the work item panel all share one check.
-import api, { route } from "@forge/api";
+import api, { route, getAppContext } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import resolverModule from "@forge/resolver";
 import { linkedPullRequests, githubCommitHistory, pullMentions, githubAccess, githubTokenWorks, unreadableRepos } from "./lib/github.js";
 import { linkedBitbucketPullRequests, bitbucketCommitHistory, bitbucketPullMentions } from "./lib/bitbucket.js";
 import { buildTimeline } from "./lib/timeline.js";
-import { planSetup, sharedNote, changeLines, oneUpdate } from "./lib/setup.js";
+import { planSetup, sharedNote, changeLines, oneUpdate, ownRule } from "./lib/setup.js";
 import { DEMO_KEY, DEMO_ITEMS, demoState, demoProject, demoIssue, demoCreateError } from "./lib/demo.js";
 import { verdict, evidenceSummary } from "./lib/verdict.js";
 import { receipt, afterDoneNote, overrideNote } from "./lib/receipt.js";
@@ -14,10 +14,10 @@ import { isOutage, readFailure } from "./lib/outage.js";
 import { overrideFor, checkReason } from "./lib/override.js";
 import { parseWarnProjects, formatWarnProjects, applyWarnMode } from "./lib/warnmode.js";
 import { parseReviewProjects, reviewRequiredFor } from "./lib/review.js";
-import { afterDone, checkRanForMove } from "./lib/trigger.js";
+import { afterDone, claimMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
-import { fixTask, pickIssueType } from "./lib/fixtask.js";
+import { fixTask, pickIssueType, fixTaskNote } from "./lib/fixtask.js";
 import { parseRepos, formatRepos, repoFor, skipReason, checkSkipLabel, DEFAULT_SKIP_LABEL, issueKeyOf, hostOf, adminOnly, jiraAdminRefusal } from "./lib/config.js";
 
 const CONFIG = "config";
@@ -25,6 +25,7 @@ const TOKEN = "github-token";
 const BB_TOKEN = "bitbucket-token";
 // Overrides live in app storage (only this app can write it), keyed by work item.
 const overrideKey = (key) => `override:${key}`;
+const validatedKey = (key) => `validated:${key}`;
 const FIX = "proof-of-done-fix";
 
 async function settings() {
@@ -88,7 +89,7 @@ async function strictEvaluate(key) {
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.
     // Read from app storage, never from an issue property: anyone who can edit a work item can write its properties.
     const overridden = overrideFor(await kvs.get(overrideKey(key)), v.prs, created);
-    return overridden ? { ...v, done: true, overridden, message: `Done by a recorded override. Reason: ${overridden.reason}` } : v;
+    return overridden ? { ...v, done: true, overridden, message: `Let through by a recorded override: it may move to Done. Reason: ${overridden.reason}` } : v;
   } catch (e) {
     return { done: false, repo, prs: [], problems: [], readFailed: isOutage(e), message: readFailure(hostOf(repo), e) };
   }
@@ -96,6 +97,10 @@ async function strictEvaluate(key) {
 
 export async function validate({ issue }) {
   const v = await check(issue.key);
+  // Marks this move as checked, so the Done trigger leaves its receipt only for moves the validator let through
+  // (a panel check followed by a move through a transition without the check gets no comment).
+  // A storage hiccup costs only the receipt comment, never a good move.
+  if (v.done) await kvs.set(validatedKey(issue.key), { at: v.checkedAt }, { ttl: { value: 10, unit: "MINUTES" } }).catch((e) => console.error(`Could not mark ${issue.key} as checked: ${e.message}`));
   return { result: v.done, errorMessage: flagText(v, issue.key) };
 }
 
@@ -109,7 +114,8 @@ export async function onIssueUpdated(event) {
   const labels = items.find((i) => i.field === "labels");
   if (key && !moved && labels) {
     const { skipLabel } = await settings();
-    const has = (s) => Boolean(skipLabel) && ` ${s ?? ""} `.includes(` ${skipLabel} `);
+    // Labels compare without case, as the check itself does.
+    const has = (s) => Boolean(skipLabel) && ` ${s ?? ""} `.toLowerCase().includes(` ${skipLabel.toLowerCase()} `);
     if (has(labels.fromString) === has(labels.toString)) return;
     const saved = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
     if (!saved.ok) return;
@@ -123,8 +129,12 @@ export async function onIssueUpdated(event) {
   if (!key || !moved) return;
   const toDone = event.issue.fields?.status?.statusCategory?.key === "done" || /^done$/i.test(moved.toString ?? "");
   if (!toDone) return;
-  const last = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/proof-of-done`, { headers: { Accept: "application/json" } });
-  if (!checkRanForMove(last.ok ? (await last.json()).value : null)) return;
+  // Only a move the Done check let through gets a comment: a project with the check off, or a transition without it, gets none.
+  const validated = await kvs.get(validatedKey(key));
+  if (!validated) return;
+  // One claim per checked move: the same event delivered twice posts once, a second real move a minute later still posts.
+  if (!(await claimMove(kvs, `${key}:${validated.at ?? ""}`))) return;
+  await kvs.delete(validatedKey(key));
   const v = await check(key);
   const action = afterDone(v);
   if (!action) return;
@@ -143,35 +153,37 @@ export async function onIssueUpdated(event) {
 }
 
 // Rovo and MCP callers see only work items their own Jira permissions allow, and a typo gets a clear answer.
-async function unseen(key) {
-  if (!key) return "Tell me which work item to check, for example SHOP-12.";
-  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=summary`, { headers: { Accept: "application/json" } });
-  return res.ok ? null : { issueKey: key, found: false, message: `${key} was not found, or you do not have permission to see it.` };
+// Also gives the work item's current Jira status, so an answer never mixes up "the check passes" with "it is in Done".
+async function seen(key) {
+  if (!key) return { missing: "Tell me which work item to check, for example SHOP-12." };
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}?fields=status`, { headers: { Accept: "application/json" } });
+  if (!res.ok) return { missing: { issueKey: key, found: false, message: `${key} was not found, or you do not have permission to see it.` } };
+  return { jiraStatus: (await res.json()).fields?.status?.name };
 }
 
 export async function checkDone(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing, jiraStatus } = await seen(key);
   if (missing) return missing;
   // A read-only (GET) action: it checks but saves nothing on the work item.
   const v = await evaluate(key);
-  return { issueKey: key, done: v.done, message: v.message, problems: v.problems, pullRequests: v.prs };
+  return { issueKey: key, jiraStatus, done: v.done, message: v.message, problems: v.problems, pullRequests: v.prs };
 }
 
 // Rovo / MCP: the changes that make the tests prove less, as before → after.
 export async function getTestEvidence(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing, jiraStatus } = await seen(key);
   if (missing) return missing;
   const v = await evaluate(key);
   const evidence = (v.problems ?? []).flatMap((p) => (p.evidence ?? []).map((e) => ({ pr: p.pr, ...e })));
-  return { issueKey: key, done: v.done, summary: evidenceSummary(v.problems ?? []) ?? v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
+  return { issueKey: key, jiraStatus, done: v.done, summary: evidenceSummary(v.problems ?? []) ?? v.message, evidence, headsUp: (v.warnings ?? []).map((w) => w.text) };
 }
 
 // Rovo / MCP: commit by commit, and where CI turned green after the tests were changed.
 export async function getTestTimeline(payload) {
   const key = issueKeyOf(payload);
-  const missing = await unseen(key);
+  const { missing } = await seen(key);
   if (missing) return missing;
   const { config, token, bitbucketToken } = await settings();
   const repo = repoFor(config, key);
@@ -232,7 +244,8 @@ resolver.define("override", async ({ payload, context }) => {
   if (!granted.ADMINISTER_PROJECTS?.havePermission && !granted.ADMINISTER?.havePermission) return { ok: false, message: `Only a Jira admin or an admin of project ${project} can override Proof of Done.` };
   const v = await evaluate(key);
   if (v.done) return { ok: false, message: "Nothing to override: the check passes." };
-  if (!v.prs.length) return { ok: false, message: "Nothing to override: no pull request is linked. Use the no-code label for work without code." };
+  // No pull request read: either none is linked, or the host could not be read (then its own reason is the answer).
+  if (!v.prs.length) return { ok: false, message: v.problems?.some((p) => p.kind === "no-pr") ? "Nothing to override: no pull request is linked. Use the no-code label for work without code." : `Nothing to override yet: ${v.message}` };
   const saved = { accountId: context.accountId, at: new Date().toISOString(), reason: String(payload.reason).trim(), shas: v.prs.map((p) => p.sha) };
   await kvs.set(overrideKey(key), saved);
   await api.asApp().requestJira(route`/rest/api/3/issue/${key}/comment`, {
@@ -249,13 +262,13 @@ resolver.define("fixTask", async ({ context }) => {
   const key = context.extension.issue.key;
   const v = await evaluate(key);
   if (v.done) return { ok: false, message: "Nothing to fix: the check passes." };
-  if (!v.prs.length) return { ok: false, message: "No pull request is linked yet, so there is nothing to fix in code." };
+  if (!v.prs.length) return { ok: false, message: v.problems?.some((p) => p.kind === "no-pr") ? "No pull request is linked yet, so there is nothing to fix in code." : v.message };
   const shas = v.prs.map((p) => p.sha).join(",");
   const prev = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { headers: { Accept: "application/json" } });
   const last = prev.ok ? (await prev.json()).value : null;
   if (last?.shas === shas && last.key) {
     const still = await api.asUser().requestJira(route`/rest/api/3/issue/${last.key}?fields=summary`, { headers: { Accept: "application/json" } });
-    if (still.ok) return { ok: true, key: last.key, existing: true };
+    if (still.ok) return { ok: true, key: last.key, existing: true, note: fixTaskNote({ existing: true, subtask: last.subtask }) };
   }
   try {
     const me = await jiraAs("asUser", route`/rest/api/3/issue/${key}?fields=issuetype,project`);
@@ -268,8 +281,8 @@ resolver.define("fixTask", async ({ context }) => {
     const created = await jiraAs("asUser", route`/rest/api/3/issue`, { method: "POST", body: JSON.stringify({ fields }) });
     // A Task (not a sub-task) is linked as blocking the work item, so both show the connection.
     if (!type.subtask) await jiraAs("asUser", route`/rest/api/3/issueLink`, { method: "POST", body: JSON.stringify({ type: { name: "Blocks" }, inwardIssue: { key }, outwardIssue: { key: created.key } }) }).catch(() => {});
-    await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: created.key, shas }) });
-    return { ok: true, key: created.key, subtask: type.subtask };
+    await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${FIX}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: created.key, shas, subtask: Boolean(type.subtask) }) });
+    return { ok: true, key: created.key, subtask: type.subtask, note: fixTaskNote({ subtask: Boolean(type.subtask) }) };
   } catch (e) {
     return { ok: false, message: `The task was not created: ${e.message}` };
   }
@@ -333,19 +346,20 @@ resolver.define("timeline", async ({ payload, context }) => {
   }
 });
 
+const OVERVIEW_PROJECTS = 30;
 resolver.define("overview", admin(async () => {
   try {
-    // Same counting as each project's dashboard, so the two pages show the same numbers.
-    const issues = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
+    // Same counting as each project's dashboard (its 100 most recently updated work items), so the two pages show the
+    // same numbers. A site-wide read finds the projects with checks; each of them is then read as its dashboard reads it,
+    // so a busy site does not leave a project short.
     const { config } = await settings();
-    // Each project's dashboard reads its 100 most recently updated work items, so only those count here too.
-    const seen = new Map();
-    const newest = issues.filter((i) => {
-      const p = i.key.split("-")[0];
-      seen.set(p, (seen.get(p) ?? 0) + 1);
-      return seen.get(p) <= 100;
-    });
-    return { ok: true, projects: byProject(newest, (project) => Boolean(repoFor(config, `${project}-1`))) };
+    const recent = await recentIssues("asApp", "updated >= -365d ORDER BY updated DESC", 5);
+    // Projects set up in the settings first, so a site with many projects never leaves out one it configured.
+    const all = [...new Set([...Object.keys(config.projects ?? {}), ...recent.filter((i) => i.record).map((i) => i.key.split("-")[0])])];
+    const keys = all.slice(0, OVERVIEW_PROJECTS);
+    const unread = [];
+    const perProject = await Promise.all(keys.map((k) => recentIssues("asApp", `project = "${k}" ORDER BY updated DESC`).catch(() => (unread.push(k), []))));
+    return { ok: true, projects: byProject(perProject.flat(), (project) => Boolean(repoFor(config, `${project}-1`))), unread, more: all.length - keys.length };
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -437,7 +451,7 @@ async function projectPlans({ projectKey, on, hideDone }) {
     if (!users.includes(String(project.id))) return null;
     if (workflow.isEditable === false) return { locked: workflow.name };
     const caps = await jira(route`/rest/api/3/workflows/capabilities?workflowId=${workflow.id}`);
-    const mine = (type, key) => (caps.forgeRules ?? []).find((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
+    const mine = (type, key) => ownRule(caps.forgeRules, type, key, getAppContext().environmentAri);
     const validator = mine("Validator", "proof-of-done-validator");
     const condition = mine("Condition", "proof-of-done-condition");
     if (!validator || !condition) return null;

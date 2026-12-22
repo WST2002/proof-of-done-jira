@@ -1,5 +1,18 @@
 // Guided setup: which transitions into Done get the Proof of Done validator and condition, or lose them again, as a preview and as a workflow update.
 
+// Jira lists the rules of every installed environment of the app (a site can have production and development):
+// pick this environment's own rule, so a workflow never gets another environment's check.
+export function ownRule(rules, type, key, environmentAri) {
+  const env = String(environmentAri ?? "").split("/").slice(-2).join("/");
+  const matches = (rules ?? []).filter((r) => r.ruleType === type && r.id?.endsWith(`/static/${key}`));
+  if (!env.includes("/")) return matches[0];
+  const own = matches.find((r) => r.id.includes(`/${env}/static/`));
+  // Rules of this app named by environment, none of them ours: another environment's check is never taken. Rules named some
+  // other way are matched by their key alone.
+  const app = env.split("/")[0];
+  return own ?? (matches.some((r) => r.id.includes(`/${app}/`)) ? undefined : matches[0]);
+}
+
 const isOurs = (rule) => (r) => r.ruleKey === rule.ruleKey && r.parameters?.key === rule.id;
 const asRule = (rule) => ({ ruleKey: rule.ruleKey, parameters: { key: rule.id } });
 

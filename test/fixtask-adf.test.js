@@ -43,3 +43,13 @@ test("a repository written as a web address without https, or with www and a tra
   assert.equal(config.projects.PLAT, "WST2002/proof-of-done-demo");
   assert.equal(config.projects.SHOP, "bitbucket:acme/shop");
 });
+
+test("the note under a fix task says where it shows on the work item", async () => {
+  const { fixTaskNote } = await import("../src/lib/fixtask.js");
+  assert.match(fixTaskNote({ subtask: true }), /Reload the page to see it under Subtasks\.$/);
+  assert.match(fixTaskNote({ subtask: false }), /Reload the page to see it under Linked work items\.$/);
+  assert.equal(fixTaskNote({ existing: true, subtask: true }), "It is listed under Subtasks, with the evidence and the steps to close it.");
+  assert.equal(fixTaskNote({ existing: true, subtask: false }), "It is listed under Linked work items, with the evidence and the steps to close it.");
+  // A task saved by an older version does not say how it was made: no guess, no "reload".
+  assert.doesNotMatch(fixTaskNote({ existing: true }), /Reload|Subtasks/);
+});

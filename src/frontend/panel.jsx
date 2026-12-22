@@ -22,7 +22,11 @@ const RESTORE_ADVICE = "If the restored test now fails, decide which is right. I
 // What the work item needs, in the words a person would use.
 function headline(result, key) {
   if (result.failed || (!result.done && result.repo && !result.problems?.length)) return { appearance: "warning", title: "Could not check, so Done stays blocked", body: result.message };
-  if (result.warned) return { appearance: "warning", title: "Would be blocked: this project is warn only", body: `Done is allowed because a Jira admin set this project to warn only. ${result.problems?.length || !result.message ? "Fix the points below, or press Check again after a fix." : `${result.message} Fix this, then press Check again.`} An admin can switch on blocking in Proof of Done settings.` };
+  if (result.warned) {
+    const reason = result.reason ?? result.message?.split("\n").slice(1).join(" ");
+    const next = result.problems?.length || !reason ? "Fix the points below, or press Check again after a fix." : reason;
+    return { appearance: "warning", title: "Would be blocked: this project is warn only", body: `Done is allowed because a Jira admin set this project to warn only. ${next} An admin can switch on blocking in Proof of Done settings.` };
+  }
   if (result.overridden) return { appearance: "warning", title: "Let through by a recorded override", body: `The check found the problems below, and an admin let this work item through. Reason: ${result.overridden.reason}` };
   if (result.skipped) return { appearance: "success", title: result.inDone ? "Done: no code needed" : "No code needed", body: result.message };
   if (result.done && result.inDone) return { appearance: "success", title: "Done, and the check passes", body: "Every linked pull request is merged, its checks passed and its tests were kept honest." };
@@ -30,15 +34,17 @@ function headline(result, key) {
   if (result.problems?.some((p) => p.kind === "no-pr")) return { appearance: "warning", title: "Can't move to Done yet: no pull request", body: `Put ${key} in a pull request title or branch name, for example "${key}: short description of the change". ${result.skipLabel === "" ? "Then" : `If this work needs no code, add the label ${result.skipLabel ?? "no-code"} to the work item, then`} press Check again.` };
   if (!result.repo) return { appearance: "information", title: "Not set up yet", body: result.message };
   if (result.problems?.length && result.problems.every((p) => p.kind === "no-review")) return { appearance: "warning", title: "Waiting for a review", body: "This project needs a teammate to approve a pull request that changes tests. Ask someone to read the test changes and approve it, then press Check again." };
-  if (result.problems?.some((p) => p.kind === "tampering")) {
+  const tampered = result.problems?.filter((p) => p.kind === "tampering") ?? [];
+  if (tampered.length) {
     const merged = result.prs?.length && result.prs.every((pr) => pr.merged);
-    const where = merged ? `in a new pull request with ${key} in its title, because the old one is merged` : "in the pull request";
-    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put ${result.problems.length > 1 ? "each one" : "it"} right with the ${result.problems.length > 1 ? "steps or patches" : "step or patch"} below, ${where}. Then press Check again.` };
+    const where = merged ? `in a new pull request with ${key} in its title, because the old ${tampered.length > 1 ? "ones are" : "one is"} merged` : tampered.length > 1 ? "in each pull request" : "in the pull request";
+    const many = tampered.flatMap((p) => p.evidence ?? []).length > 1;
+    return { appearance: "error", title: "Blocked: the tests were changed to pass", body: `CI may be green, but these changes make the tests prove less than before. Next: put ${many ? "each one" : "it"} right with the ${many ? "steps or patches" : "step or patch"} below, ${where}. Then press Check again.` };
   }
   return { appearance: "warning", title: "Not done yet", body: "Next: fix the points below, then press Check again." };
 }
 
-function Evidence({ items, url }) {
+function Evidence({ items, url, label }) {
   return (
     <Stack space="space.100">
       {items.map((e, i) => (
@@ -76,7 +82,7 @@ function Evidence({ items, url }) {
                   <Strong>Restore this check:</Strong>{" "}
                   {e.kind === "skipped" ? "this patch makes the test run again." : "this patch puts the exact line back."} Paste the whole block into a bash terminal (Git Bash on Windows) at the repository root.
                 </Text>
-                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} />
+                <CodeBlock language="bash" text={applyCommand(e.restore)} showLineNumbers={false} shouldWrapLongLines />
                 <Text>{RESTORE_ADVICE}</Text>
               </Stack>
             ) : null}
@@ -86,7 +92,7 @@ function Evidence({ items, url }) {
       ))}
       {url ? (
         <LinkButton appearance="primary" href={url} target="_blank">
-          Open the pull request
+          {label}
         </LinkButton>
       ) : null}
     </Stack>
@@ -191,7 +197,7 @@ function FixTask() {
           <Lozenge appearance="success">{state.existing ? "fix task already open" : "fix task created"}</Lozenge>
           <Link href={`/browse/${state.key}`}>{state.key}</Link>
         </Inline>
-        <Text>It has the evidence and the steps to close it. Reload the page to see it under Subtasks.</Text>
+        <Text>{state.note}</Text>
       </Stack>
     );
   }
@@ -235,15 +241,15 @@ function Panel() {
   if (busy && !result) return <Loading label="Checking the linked pull requests" />;
 
   const head = headline(result, key);
-  const tampering = result.problems?.find((p) => p.kind === "tampering");
+  const tampering = (result.problems ?? []).filter((p) => p.kind === "tampering" && p.evidence?.length);
   // A warn-only item lists every reason here, also "no pull request", since nothing else on the panel says it.
-  const others = (result.problems ?? []).filter((p) => p.kind !== "tampering" && (result.warned || p.kind !== "no-pr"));
+  const others = (result.problems ?? []).filter((p) => !tampering.includes(p) && (result.warned || p.kind !== "no-pr"));
 
   return (
     <Stack space="space.150">
       <SectionMessage appearance={head.appearance} title={head.title}>
         {head.body ? <Text>{head.body}</Text> : null}
-        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>This is why a move to Done is refused, or Done is missing from the status menu.</Text> : null}
+        {!result.done && !result.warned && !result.overridden && !result.skipped ? <Text>Until this is fixed, Jira refuses a move to Done, or hides Done in the status menu.</Text> : null}
         {others.length ? (
           <Stack space="space.050">
             {others.map((p, i) => (
@@ -259,11 +265,13 @@ function Panel() {
         </SectionMessage>
       ) : null}
 
-      {tampering?.evidence?.length ? <Evidence items={tampering.evidence} url={tampering.url} /> : null}
+      {tampering.map((t, i) => (
+        <Evidence key={i} items={t.evidence} url={t.url} label={tampering.length > 1 ? `Open pull request #${t.pr}` : "Open the pull request"} />
+      ))}
 
       {!result.done && !result.failed && result.prs?.length ? <FixTask /> : null}
 
-      {!result.done && !result.failed && result.prs?.length ? <Override onDone={setResult} /> : null}
+      {!result.done && !result.failed && result.prs?.length ? <Override onDone={(r) => { setRechecked(""); setResult(r); }} /> : null}
 
       {result.warnings?.length ? (
         <SectionMessage appearance="information" title="Heads-up (not blocking)">

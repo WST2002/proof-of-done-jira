@@ -14,13 +14,15 @@ export function parseRepos(text) {
     const [left, right] = line.includes("=") ? line.split("=").map((s) => s.trim()) : [null, line];
     // GitHub is the default; Bitbucket repositories are written bitbucket:workspace/repo (a bitbucket.org URL works too).
     const bitbucket = /^bitbucket:|^(https?:\/\/)?(www\.)?bitbucket\.org\//.test(right);
-    const path = right.replace(/^bitbucket:/, "").replace(/^(https?:\/\/)?(www\.)?(github\.com|bitbucket\.org)\//, "").replace(/\.git$|\/$/g, "");
+    const path = right.replace(/^bitbucket:/, "").replace(/^(https?:\/\/)?(www\.)?(github\.com|bitbucket\.org)\//, "").replace(/\/+$/, "").replace(/\.git$/, "");
     const repo = bitbucket ? `bitbucket:${path}` : path;
     if (!right) problems.push(`Line ${i + 1}: "${line}" needs a repository after the =, like ${left || "SHOP"}=owner/name.`);
     else if (!REPO.test(path)) problems.push(`Line ${i + 1}: "${right}" is not a repository like owner/name or bitbucket:workspace/name.`);
+    else if (left === null && config.defaultRepo) problems.push(`Line ${i + 1}: "${line}" is a second repository for every project. Keep one line without =, and give other projects KEY=repository.`);
     else if (left === null) config.defaultRepo = repo;
     else if (!left) problems.push(`Line ${i + 1}: "${line}" needs a Jira project key before the =, like SHOP=${right}.`);
     else if (!PROJECT.test(left.toUpperCase())) problems.push(`Line ${i + 1}: "${left}" is not a Jira project key like SHOP.`);
+    else if (config.projects[left.toUpperCase()]) problems.push(`Line ${i + 1}: project ${left.toUpperCase()} already has a repository above. Keep one line for each project.`);
     else config.projects[left.toUpperCase()] = repo;
   }
   return { config, problems };
@@ -52,7 +54,7 @@ export function skipReason(labels, skipLabel) {
 
 /** A problem with the admin's skip label, or null. Jira labels cannot contain spaces. */
 export function checkSkipLabel(label) {
-  return /\s/.test(label ?? "") ? `The label "${label}" has spaces; Jira labels are single words like no-code.` : null;
+  return /\s/.test((label ?? "").trim()) ? `The label "${label}" has spaces; Jira labels are single words like no-code.` : null;
 }
 
 // The work item key a Rovo or MCP caller asked about, however they typed it.

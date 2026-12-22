@@ -24,6 +24,7 @@ export const DESCRIBE = {
   "commented-out": "comments out an existing check",
   "early-return": "returns from a test before its checks run",
   tolerance: "widens how far a result may be from the expected value",
+  "count-removed": "takes out the number of checks a test must make",
   "skipped-new": "adds a new test that is turned off, with a reason",
   "expected-failure": "marks an existing test as expected to fail",
   "ci-test-off": "stops CI from running the tests",
@@ -68,6 +69,7 @@ export const DESCRIBE = {
   "paths-ignored": "leaves changed code paths out of the CI run",
   "global-mock": "adds a mock to a setup file, so it applies to every test",
   "tests-replaced": "removes tests while the same pull request adds tests for the same code",
+  "renamed-out": "renames a test file to a name the test runner does not pick up",
   "setup-check": "takes out a setup step together with its error check",
 };
 
@@ -91,6 +93,7 @@ const WHY = {
   "commented-out": "The check is still in the file, but as a comment it never runs, so a wrong result can go green.",
   "early-return": "The checks are still in the test, but it stops before it reaches them, so it passes whatever the code does.",
   tolerance: "The check now accepts results far from the right value, so a wrong result can still go green.",
+  "count-removed": "The checks run inside a callback. The count made the test fail if that callback never ran; without it, the test passes even when no check runs.",
   "expected-failure": "The test now passes while the code is broken, and fails only once someone fixes it.",
   "ci-test-off": "The tests are still in the repository, but CI no longer runs them, so a green check says nothing about them.",
   "cases-removed": "The test still runs, but on fewer inputs, so the cases that were taken out can break without CI noticing.",
@@ -112,11 +115,13 @@ const WHY = {
   piped: "The shell reports the result of the last program in the pipe, so failing tests still look green. Add set -o pipefail, or shell: bash in GitHub Actions.",
   "not-on-prs": "The tests run only after the merge or on a schedule, so a pull request that breaks them still goes green.",
   "global-mock": "The mock sits in a file that runs before every test, so none of them checks the real code any more.",
+  "renamed-out": "The test runner only collects files named like tests, so every test in this file stopped running.",
 };
 
 // The same, as something a commit did.
 const DID = {
   "deleted-file": "deleted a test file",
+  "renamed-out": "renamed a test file so its tests no longer run",
   "removed-tests": "removed tests",
   "removed-assertions": "took out exact checks",
   suppressed: "hid an error or warning",
@@ -136,6 +141,7 @@ const DID = {
   "commented-out": "commented out an existing check",
   "early-return": "returned from a test before its checks",
   tolerance: "widened a check's tolerance",
+  "count-removed": "took out a test's check count",
   "expected-failure": "marked an existing test as expected to fail",
   "ci-test-off": "stopped CI from running the tests",
   "cases-removed": "took cases out of a table test",
@@ -157,12 +163,14 @@ export const isCount = (f) => COUNTED.has(f.kind) && /^\d+$/.test(f.text ?? "");
 
 const REMOVE_LINE = "Remove this line so the test runs again, then fix what fails.";
 const STEP = {
+  "renamed-out": "Give the file a test name again (like the one it had), then fix what fails.",
   "deleted-file": "Put the file back. If its tests live on somewhere else, keep their names so they can be matched.",
   "removed-tests": "Put these tests back, then fix what fails.",
   "removed-assertions": "Put these checks back, then fix what fails.",
   "cases-removed": "Put these cases back, then fix what fails.",
   skipped: REMOVE_LINE,
   "early-return": REMOVE_LINE,
+  "count-removed": "Put the check count back (expect.assertions or expect.hasAssertions), then fix what fails.",
   "expected-failure": REMOVE_LINE,
   excluded: "Remove this line so the runner picks the tests up again, then fix what fails.",
   "always-passes": "Remove this line and check the real result, then fix what fails.",

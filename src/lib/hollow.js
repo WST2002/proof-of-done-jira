@@ -40,13 +40,23 @@ function runsLater(text, removed) {
   return was && { kind: "always-passes", reason: "not-awaited", was };
 }
 
+const closesAtEnd = (inner) => {
+  let depth = 0;
+  for (const c of withoutStrings(inner)) {
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c) && --depth < 0) return false;
+  }
+  return true;
+};
+
 // ... || true, and Python's assert (x == 90, "message"), which checks a tuple that is never empty.
 function alwaysTrue(text, removed) {
   const without = withoutStrings(text).search(OR_TRUE) >= 0 ? bare(text.replace(OR_TRUE, "")) : undefined;
   const loosened = without && removed.find((r) => bare(r.text) === without || bare(r.text) === without.replace(/^assert\((.*)\)$/, "assert$1"));
   if (loosened) return { kind: "always-passes", reason: "always-true", was: loosened };
   const tuple = /^\s*assert\s*\((.+)\)\s*$/.exec(text);
-  const parts = tuple && topArgs(tuple[1]);
+  // The bracket after assert must close at the end: assert (a, b) == (1, 2) compares two tuples, a real check.
+  const parts = tuple && closesAtEnd(tuple[1]) && topArgs(tuple[1]);
   if (!parts || parts.length < 2) return undefined;
   const was = removed.find((r) => squash(r.text).startsWith(`assert${squash(parts[0])}`));
   return was && { kind: "always-passes", reason: "always-true", was };
@@ -62,14 +72,25 @@ function emptyLoop(text, removed) {
   return was && { kind: "always-passes", reason: "empty-loop", was };
 }
 
+// The lines that name a word, found through an index built once per list of lines.
+const named = new WeakMap();
+function linesNaming(lines, word) {
+  if (!named.has(lines)) {
+    const index = new Map();
+    for (const l of lines) for (const w of new Set(l.text.match(/[\w$]+/g) ?? [])) (index.get(w) ?? index.set(w, []).get(w)).push(l);
+    named.set(lines, index);
+  }
+  return named.get(lines).get(word) ?? [];
+}
+
 // expect(total(cart)).toBe(90) -> const expected = total(cart); expect(total(cart)).toBe(expected)
 function ownAnswer(text, removed, added) {
   const sides = compared(text);
   if (!sides) return undefined;
   for (const [subject, name] of [sides, [...sides].reverse()]) {
-    if (!/^[\w$]+$/.test(name) || !/\(/.test(subject)) continue;
+    if (!/^[A-Za-z_$][\w$]*$/.test(name) || !/\(/.test(subject)) continue;
     const takes = new RegExp(`(?:^|\\s)${escape(name)}\\s*(?::[^=]+)?(?::=|=)\\s*(?:await\\s+)?(.+?)\\s*;?\\s*$`);
-    if (!added.some((a) => squash(takes.exec(a.text)?.[1] ?? "") === squash(subject.replace(/^\s*await\s+/, "")))) continue;
+    if (!linesNaming(added, name).some((a) => squash(takes.exec(a.text)?.[1] ?? "") === squash(subject.replace(/^\s*await\s+/, "")))) continue;
     const was = removed.find((r) => compared(r.text)?.some((s) => squash(s) === squash(subject)) && compared(r.text).some((s) => LITERAL.test(s.trim())));
     if (was) return { kind: "always-passes", reason: "own-answer", was };
   }

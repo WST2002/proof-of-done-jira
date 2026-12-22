@@ -36,3 +36,19 @@ test("a loosened assertion in a Bitbucket PR is caught", (t) => orSkip(t, async 
 test("a key with no Bitbucket PR finds nothing", (t) => orSkip(t, async () => {
   assert.deepEqual(await linkedBitbucketPullRequests({ fetch, repo, key: "SHOP-99" }), []);
 }));
+
+test("only the head commit's builds count, each at its latest state (a rerun that passed is green, an old failure is gone)", async () => {
+  const { latestStatuses } = await import("../src/lib/bitbucket.js");
+  const s = [
+    { key: "build", state: "FAILED", commit: { hash: "aaa111" }, updated_on: "2026-12-01T00:00:00Z" },
+    { key: "build", state: "FAILED", commit: { hash: "bbb222" }, updated_on: "2026-12-02T00:00:00Z" },
+    { key: "build", state: "SUCCESSFUL", commit: { hash: "bbb222" }, updated_on: "2026-12-02T01:00:00Z" },
+    { key: "lint", state: "SUCCESSFUL", commit: { hash: "bbb222" }, updated_on: "2026-12-02T00:30:00Z" },
+  ];
+  assert.deepEqual(latestStatuses(s, "bbb222ffff").map((x) => `${x.key}=${x.state}`), ["build=SUCCESSFUL", "lint=SUCCESSFUL"]);
+  // Statuses that name no commit are all kept, at their latest state.
+  assert.deepEqual(latestStatuses([{ key: "ci", state: "FAILED", updated_on: "1" }, { key: "ci", state: "SUCCESSFUL", updated_on: "2" }], "x").map((x) => x.state), ["SUCCESSFUL"]);
+  // A green build of an older commit says nothing about a head that has not been built yet; the commit may be named by link only.
+  assert.deepEqual(latestStatuses([{ key: "build", state: "SUCCESSFUL", commit: { hash: "0a0a111" } }], "beef222"), []);
+  assert.deepEqual(latestStatuses([{ key: "build", state: "SUCCESSFUL", links: { commit: { href: "https://api.bitbucket.org/2.0/repositories/w/r/commit/0a0a111" } } }], "beef222"), []);
+});
