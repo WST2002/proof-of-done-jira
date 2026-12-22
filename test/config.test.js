@@ -82,3 +82,11 @@ test("settings changes need Jira admin permission, checked as the person, not on
   assert.match(jiraAdminRefusal({ permissions: { ADMINISTER: { havePermission: false } } }), /Jira admin/);
   assert.match(jiraAdminRefusal(null), /Jira admin/);
 });
+
+test("the no-code label lets a work item through only when no pull request mentions it", async () => {
+  const { skipReason, noCodeSkip } = await import("../src/lib/config.js");
+  const reason = skipReason(["no-code"], "no-code");
+  assert.equal(noCodeSkip(reason, []), true);
+  assert.equal(noCodeSkip(reason, [{ number: 2 }]), false);
+  assert.equal(noCodeSkip(null, []), false);
+});

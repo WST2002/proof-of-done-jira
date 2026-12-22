@@ -18,7 +18,7 @@ import { afterDone, claimMove } from "./lib/trigger.js";
 import { checkRecord } from "./lib/record.js";
 import { summarize, byProject } from "./lib/dashboard.js";
 import { fixTask, pickIssueType, fixTaskNote } from "./lib/fixtask.js";
-import { parseRepos, formatRepos, repoFor, skipReason, checkSkipLabel, DEFAULT_SKIP_LABEL, issueKeyOf, hostOf, adminOnly, jiraAdminRefusal } from "./lib/config.js";
+import { parseRepos, formatRepos, repoFor, skipReason, noCodeSkip, checkSkipLabel, DEFAULT_SKIP_LABEL, issueKeyOf, hostOf, adminOnly, jiraAdminRefusal } from "./lib/config.js";
 
 const CONFIG = "config";
 const TOKEN = "github-token";
@@ -77,13 +77,15 @@ async function strictEvaluate(key) {
   const { config, token, bitbucketToken, skipLabel, reviewProjects } = await settings();
   const { labels = [], created } = await issueFields(key);
   const skipped = skipReason(labels, skipLabel);
-  if (skipped) return { done: true, skipped: true, repo: "", prs: [], problems: [], message: skipped };
+  const skip = { done: true, skipped: true, repo: "", prs: [], problems: [], message: skipped };
   const repo = repoFor(config, key);
+  if (!repo && skipped) return skip;
   if (!repo) return { done: false, repo, prs: [], problems: [], message: "Proof of Done is not set up for this project yet: a Jira admin can add the GitHub or Bitbucket repository under Jira settings → Marketplace apps → Proof of Done settings." };
   try {
     const prs = repo.startsWith("bitbucket:")
       ? await linkedBitbucketPullRequests({ fetch: api.fetch, token: bitbucketToken, repo: repo.slice("bitbucket:".length), key, cache: kvs })
       : await linkedPullRequests({ fetch: api.fetch, token, repo, key, cache: kvs });
+    if (noCodeSkip(skipped, prs)) return skip;
     const v = { ...verdict(prs, { skipLabel, reviewRequired: reviewRequiredFor(key, reviewProjects) }), skipLabel, repo, prs: prs.map(({ number, url, merged, checks, files, ai, sha, approvedBy }) => ({ number, url, merged, checks, files: files.length, ai, sha, approvedBy })) };
     if (v.done) return v;
     // A project admin's recorded override lets this work item through, but only for the commits it was given for.

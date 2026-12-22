@@ -53,6 +53,11 @@ export function skipReason(labels, skipLabel) {
 }
 
 /** A problem with the admin's skip label, or null. Jira labels cannot contain spaces. */
+// The no-code label lets a work item through only while no pull request mentions it: work with code is always checked.
+export function noCodeSkip(reason, prs) {
+  return Boolean(reason) && !(prs ?? []).length;
+}
+
 export function checkSkipLabel(label) {
   return /\s/.test((label ?? "").trim()) ? `The label "${label}" has spaces; Jira labels are single words like no-code.` : null;
 }
