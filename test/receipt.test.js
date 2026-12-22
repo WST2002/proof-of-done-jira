@@ -26,6 +26,8 @@ test("a receipt lists each merged PR, its checks and the honesty result", () => 
 test("a no-code receipt says why no PR was needed", () => {
   const t = text(receipt({ done: true, skipped: true, message: "Skipped: this work item is labelled no-code, so it needs no pull request.", prs: [], warnings: [] }, new Date("2026-11-11T17:00:00Z")));
   assert.match(t, /labelled no-code/);
+  assert.match(t, /\(no code\)/);
+  assert.doesNotMatch(t, /✅/);
 });
 
 test("AI-written PRs and heads-up warnings are on the receipt", () => {
